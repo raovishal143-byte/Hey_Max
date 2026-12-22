@@ -13,10 +13,13 @@
 #define PIN_LRCK       GPIO_NUM_4
 #define PIN_DOUT       GPIO_NUM_2
 #define LED_START      GPIO_NUM_8
-#define LED_BREATH     GPIO_NUM_7
-#define LED_ALWAYS     GPIO_NUM_6
+#define LED_BREATH_7   GPIO_NUM_7
+#define LED_BREATH_6   GPIO_NUM_6
 #define LEDC_TIMER     LEDC_TIMER_0
-#define LEDC_CHANNEL   LEDC_CHANNEL_0
+#define LEDC_CHANNEL_7 LEDC_CHANNEL_0
+#define LEDC_CHANNEL_6 LEDC_CHANNEL_1
+#define LED_MIN_DUTY   77
+#define LED_MAX_DUTY   255
 #define LED_BREATH_STEP_MS 10
 #define SAMPLE_RATE    48000
 #define FADE_OUT_MS    1800
@@ -33,7 +36,7 @@ static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
 static bool init_leds(void)
 {
     const gpio_config_t output_cfg = {
-        .pin_bit_mask = (1ULL << LED_START) | (1ULL << LED_ALWAYS),
+        .pin_bit_mask = (1ULL << LED_START),
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -47,7 +50,6 @@ static bool init_leds(void)
     }
 
     gpio_set_level(LED_START, 0);
-    gpio_set_level(LED_ALWAYS, 1);
 
     const ledc_timer_config_t timer_cfg = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -62,42 +64,64 @@ static bool init_leds(void)
         return false;
     }
 
-    const ledc_channel_config_t channel_cfg = {
-        .gpio_num = LED_BREATH,
+    const ledc_channel_config_t channel7_cfg = {
+        .gpio_num = LED_BREATH_7,
         .speed_mode = LEDC_LOW_SPEED_MODE,
-        .channel = LEDC_CHANNEL,
+        .channel = LEDC_CHANNEL_7,
         .intr_type = LEDC_INTR_DISABLE,
         .timer_sel = LEDC_TIMER,
-        .duty = 0,
+        .duty = LED_MIN_DUTY,
         .hpoint = 0
     };
-    err = ledc_channel_config(&channel_cfg);
+    err = ledc_channel_config(&channel7_cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Breathing LED channel setup failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "GPIO7 LEDC setup failed: %s", esp_err_to_name(err));
         return false;
     }
 
-    ESP_LOGI(TAG, "LEDs ready: GPIO6 always ON, GPIO7 breathing, GPIO8 starts with sound");
+    const ledc_channel_config_t channel6_cfg = {
+        .gpio_num = LED_BREATH_6,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_6,
+        .intr_type = LEDC_INTR_DISABLE,
+        .timer_sel = LEDC_TIMER,
+        .duty = LED_MAX_DUTY,
+        .hpoint = 0
+    };
+    err = ledc_channel_config(&channel6_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "GPIO6 LEDC setup failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "LEDs ready: GPIO6 starts at 100%%, GPIO7 at 30%%; alternating cross-fade");
     return true;
 }
 
 static void breathing_led_task(void *arg)
 {
     (void)arg;
-    int duty = 0;
-    int direction = 1;
+    int duty6 = LED_MAX_DUTY;
+    int duty7 = LED_MIN_DUTY;
+    int direction = -1;
 
     while (true) {
-        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL, (uint32_t)duty);
-        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL);
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_6, (uint32_t)duty6);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_6);
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7, (uint32_t)duty7);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7);
 
-        duty += direction;
-        if (duty >= 255) {
-            duty = 255;
-            direction = -1;
-        } else if (duty <= 0) {
-            duty = 0;
+        duty6 += direction;
+        duty7 -= direction;
+
+        if (duty6 <= LED_MIN_DUTY) {
+            duty6 = LED_MIN_DUTY;
+            duty7 = LED_MAX_DUTY;
             direction = 1;
+        } else if (duty6 >= LED_MAX_DUTY) {
+            duty6 = LED_MAX_DUTY;
+            duty7 = LED_MIN_DUTY;
+            direction = -1;
         }
 
         vTaskDelay(pdMS_TO_TICKS(LED_BREATH_STEP_MS));
