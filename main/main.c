@@ -34,7 +34,7 @@ static bool init_audio(void)
     const i2s_chan_config_t channel_cfg =
         I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
 
-    esp_err_t err = i2s_new_channel(&channel_cfg, NULL, &tx_chan);
+    esp_err_t err = i2s_new_channel(&channel_cfg, &tx_chan, NULL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(err));
         tx_chan = NULL;
