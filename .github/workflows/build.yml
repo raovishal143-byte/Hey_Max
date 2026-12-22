@@ -2,7 +2,7 @@ name: Build Hey Max Firmware
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "startup-sound-fade" ]
   workflow_dispatch:
 
 jobs:
@@ -11,6 +11,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Convert uploaded MP3 to embedded WAV
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" -vn -ac 1 -ar 16000 -c:a pcm_s16le -f wav main/startup.wav
       - name: Build ESP-IDF firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
@@ -20,7 +25,7 @@ jobs:
       - name: Upload firmware binaries
         uses: actions/upload-artifact@v4
         with:
-          name: Hey_Max-ESP32-S3-firmware
+          name: Hey_Max-startup-sound-fade-ESP32-S3
           path: |
             build/hey_max.bin
             build/bootloader/bootloader.bin
