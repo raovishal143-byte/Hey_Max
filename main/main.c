@@ -4,7 +4,6 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -12,16 +11,13 @@
 #define PIN_BCLK GPIO_NUM_3
 #define PIN_LRCK GPIO_NUM_4
 #define PIN_DOUT GPIO_NUM_2
-#define LED_1 GPIO_NUM_8
-#define LED_2 GPIO_NUM_7
-#define LED_3 GPIO_NUM_6
 #define SAMPLE_RATE 24000
 #define FADE_OUT_MS 1800
 
 extern const uint8_t startup_wav_start[] asm("_binary_startup_wav_start");
 extern const uint8_t startup_wav_end[] asm("_binary_startup_wav_end");
 
-static const char *TAG = "HEY_MAX";
+static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
 
 static uint16_t read_u16_le(const uint8_t *p) {
@@ -31,27 +27,7 @@ static uint32_t read_u32_le(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static void leds(bool a, bool b, bool c) {
-    gpio_set_level(LED_1, a);
-    gpio_set_level(LED_2, b);
-    gpio_set_level(LED_3, c);
-}
-static bool init_leds(void) {
-    const gpio_config_t cfg = {
-        .pin_bit_mask = (1ULL << LED_1) | (1ULL << LED_2) | (1ULL << LED_3),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE
-    };
-    esp_err_t err = gpio_config(&cfg);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "LED GPIO setup failed: %s", esp_err_to_name(err));
-        return false;
-    }
-    leds(false, false, false);
-    return true;
-}
+
 static bool init_audio(void) {
     const i2s_chan_config_t channel_cfg =
         I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -156,7 +132,7 @@ static void play_startup_sound_once(void) {
     size_t sent_samples = 0;
     int16_t output[512 * 2];
 
-    ESP_LOGI(TAG, "Playing startup sound once; fade-out %d ms", FADE_OUT_MS);
+    ESP_LOGI(TAG, "Playing Camaro startup sound once; fade-out %d ms", FADE_OUT_MS);
     while (sent_samples < total_samples) {
         size_t count = total_samples - sent_samples;
         if (count > 512) count = 512;
@@ -190,19 +166,6 @@ static void play_startup_sound_once(void) {
     ESP_LOGI(TAG, "Startup sound finished; it will not repeat until next reset");
 }
 
-static void led_test(void) {
-    ESP_LOGI(TAG, "LED test GPIO 8, 7, 6");
-    leds(true, false, false);
-    vTaskDelay(pdMS_TO_TICKS(700));
-    leds(false, true, false);
-    vTaskDelay(pdMS_TO_TICKS(700));
-    leds(false, false, true);
-    vTaskDelay(pdMS_TO_TICKS(700));
-    leds(true, true, true);
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    leds(false, false, false);
-}
-
 static void startup_sound_task(void *arg) {
     (void)arg;
     play_startup_sound_once();
@@ -210,16 +173,14 @@ static void startup_sound_task(void *arg) {
 }
 
 void app_main(void) {
-    ESP_LOGI(TAG, "Hey Max safe-startup firmware");
-    init_leds();
-    init_audio();
-
-    /* Keep the audio buffer and playback stack away from ESP-IDF's main task. */
-    if (xTaskCreate(startup_sound_task, "startup_sound", 12288, NULL, 5, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Could not create startup sound task; continuing with LEDs only");
+    ESP_LOGI(TAG, "Hey Max sound-only firmware starting");
+    if (!init_audio()) {
+        ESP_LOGE(TAG, "Audio initialization failed; no LED code is configured");
+        return;
     }
 
-    while (1) {
-        led_test(); /* Original repeating LED test remains unchanged. */
+    /* Run playback on its own stack, separate from ESP-IDF's main task. */
+    if (xTaskCreate(startup_sound_task, "startup_sound", 12288, NULL, 5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Could not create startup sound task");
     }
 }
