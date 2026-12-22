@@ -139,7 +139,7 @@ static void play_startup_sound_once(void) {
     size_t pcm_size = 0;
     size_t wav_size = (size_t)(startup_wav_end - startup_wav_start);
     if (!find_wav_data(startup_wav_start, wav_size, &pcm, &pcm_size)) {
-        ESP_LOGE(TAG, "Embedded WAV invalid; expected mono 16-bit PCM, 16 kHz");
+        ESP_LOGE(TAG, "Embedded WAV invalid; expected mono 16-bit PCM, %d Hz", SAMPLE_RATE);
         return;
     }
 
