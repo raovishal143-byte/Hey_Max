@@ -18,7 +18,8 @@
 #define LEDC_TIMER     LEDC_TIMER_0
 #define LEDC_CHANNEL_7 LEDC_CHANNEL_0
 #define LEDC_CHANNEL_6 LEDC_CHANNEL_1
-#define LED_MIN_LEVEL  0
+#define LED_MIN_LEVEL  57  /* Gamma-corrected level for about 5% visible duty */
+#define LED_MIN_DUTY   13  /* 5% of 8-bit PWM range */
 #define LED_MAX_LEVEL  255
 #define LED_BREATH_STEP_MS 8
 #define SAMPLE_RATE    48000
@@ -70,7 +71,7 @@ static bool init_leds(void)
         .channel = LEDC_CHANNEL_7,
         .intr_type = LEDC_INTR_DISABLE,
         .timer_sel = LEDC_TIMER,
-        .duty = LED_MIN_LEVEL,
+        .duty = LED_MIN_DUTY,
         .hpoint = 0
     };
     err = ledc_channel_config(&channel7_cfg);
@@ -94,11 +95,11 @@ static bool init_leds(void)
         return false;
     }
 
-    ESP_LOGI(TAG, "LEDs ready: GPIO6 starts at 100%%, GPIO7 at 0%%; full-range alternating cross-fade");
+    ESP_LOGI(TAG, "LEDs ready: GPIO6 starts at 100%%, GPIO7 at 5%%; alternating cross-fade, 5-100%%");
     return true;
 }
 
-/* Apply a gamma-like curve so the full 0-100% fade is visible to the eye. */
+/* Gamma-like curve maps the 5-100% perceived brightness range. */
 static uint32_t led_perceptual_duty(int level)
 {
     return (uint32_t)(((int64_t)level * level + 254) / 255);
