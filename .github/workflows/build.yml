@@ -22,14 +22,18 @@ jobs:
           esp_idf_version: v5.2.2
           target: esp32s3
           path: .
-      - name: Upload firmware binaries
+      - name: Merge bootloader, partition table, and application
+        run: |
+          python -m esptool --chip esp32s3 merge_bin \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            -o build/Hey_Max_Complete.bin \
+            0x0000 build/bootloader/bootloader.bin \
+            0x8000 build/partition_table/partition-table.bin \
+            0x10000 build/hey_max.bin
+      - name: Upload single flashable firmware
         uses: actions/upload-artifact@v4
         with:
-          name: Hey_Max-startup-sound-fade-ESP32-S3
-          path: |
-            build/hey_max.bin
-            build/hey_max.elf
-            build/bootloader/bootloader.bin
-            build/partition_table/partition-table.bin
+          name: Hey_Max-Sound-Only-Complete-Firmware
+          path: build/Hey_Max_Complete.bin
           if-no-files-found: error
           retention-days: 30
