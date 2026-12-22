@@ -15,7 +15,7 @@
 #define LED_1 GPIO_NUM_8
 #define LED_2 GPIO_NUM_7
 #define LED_3 GPIO_NUM_6
-#define SAMPLE_RATE 16000
+#define SAMPLE_RATE 24000
 #define FADE_OUT_MS 1800
 
 extern const uint8_t startup_wav_start[] asm("_binary_startup_wav_start");
