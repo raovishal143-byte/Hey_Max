@@ -11,7 +11,7 @@
 #define PIN_BCLK GPIO_NUM_3
 #define PIN_LRCK GPIO_NUM_4
 #define PIN_DOUT GPIO_NUM_2
-#define SAMPLE_RATE 24000
+#define SAMPLE_RATE 48000
 #define FADE_OUT_MS 1800
 
 extern const uint8_t startup_wav_start[] asm("_binary_startup_wav_start");
@@ -68,7 +68,7 @@ static bool init_audio(void) {
         tx_chan = NULL;
         return false;
     }
-    ESP_LOGI(TAG, "I2S ready: BCLK GPIO3, LRC GPIO4, DOUT GPIO2");
+    ESP_LOGI(TAG, "I2S ready: 48 kHz, 16-bit stereo Philips; BCLK GPIO3, LRC GPIO4, DOUT GPIO2");
     return true;
 }
 
