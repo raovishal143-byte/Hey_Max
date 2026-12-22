@@ -22,6 +22,7 @@
 #define LED_MIN_DUTY   13  /* 5% of 8-bit PWM range */
 #define LED_MAX_LEVEL  255
 #define LED_BREATH_STEP_MS 8
+#define LED_BREATH_STEPS 200
 #define SAMPLE_RATE    48000
 #define FADE_OUT_MS    1800
 #define FRAMES_PER_CHUNK 512
@@ -86,7 +87,7 @@ static bool init_leds(void)
         .channel = LEDC_CHANNEL_6,
         .intr_type = LEDC_INTR_DISABLE,
         .timer_sel = LEDC_TIMER,
-        .duty = LED_MAX_LEVEL,
+        .duty = LED_MIN_DUTY,
         .hpoint = 0
     };
     err = ledc_channel_config(&channel6_cfg);
@@ -95,7 +96,7 @@ static bool init_leds(void)
         return false;
     }
 
-    ESP_LOGI(TAG, "LEDs ready: GPIO6 starts at 100%%, GPIO7 at 5%%; alternating cross-fade, 5-100%%");
+    ESP_LOGI(TAG, "LEDs ready: GPIO6 and GPIO7 breathe together smoothly, 5-100%%");
     return true;
 }
 
@@ -108,30 +109,30 @@ static uint32_t led_perceptual_duty(int level)
 static void breathing_led_task(void *arg)
 {
     (void)arg;
-    int level6 = LED_MAX_LEVEL;
-    int level7 = LED_MIN_LEVEL;
-    int direction = -1;
+    int phase = 0;
+    int direction = 1;
 
     while (true) {
-        const uint32_t duty6 = led_perceptual_duty(level6);
-        const uint32_t duty7 = led_perceptual_duty(level7);
+        /* Smoothstep easing gives a gentle inhale/exhale with no abrupt turns. */
+        const float t = (float)phase / (float)LED_BREATH_STEPS;
+        const float eased = t * t * (3.0f - 2.0f * t);
+        const int level = LED_MIN_LEVEL +
+            (int)((LED_MAX_LEVEL - LED_MIN_LEVEL) * eased + 0.5f);
+        const uint32_t duty = led_perceptual_duty(level);
 
-        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_6, duty6);
+        /* Both LEDs share the exact same brightness curve and phase. */
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_6, duty);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_6);
-        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7, duty7);
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7, duty);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_7);
 
-        level6 += direction;
-        level7 -= direction;
-
-        if (level6 <= LED_MIN_LEVEL) {
-            level6 = LED_MIN_LEVEL;
-            level7 = LED_MAX_LEVEL;
-            direction = 1;
-        } else if (level6 >= LED_MAX_LEVEL) {
-            level6 = LED_MAX_LEVEL;
-            level7 = LED_MIN_LEVEL;
+        phase += direction;
+        if (phase >= LED_BREATH_STEPS) {
+            phase = LED_BREATH_STEPS;
             direction = -1;
+        } else if (phase <= 0) {
+            phase = 0;
+            direction = 1;
         }
 
         vTaskDelay(pdMS_TO_TICKS(LED_BREATH_STEP_MS));
