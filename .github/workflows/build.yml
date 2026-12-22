@@ -28,6 +28,7 @@ jobs:
           name: Hey_Max-startup-sound-fade-ESP32-S3
           path: |
             build/hey_max.bin
+            build/hey_max.elf
             build/bootloader/bootloader.bin
             build/partition_table/partition-table.bin
           if-no-files-found: error
