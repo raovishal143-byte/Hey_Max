@@ -4,6 +4,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/i2s_std.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -11,6 +12,12 @@
 #define PIN_BCLK       GPIO_NUM_3
 #define PIN_LRCK       GPIO_NUM_4
 #define PIN_DOUT       GPIO_NUM_2
+#define LED_START      GPIO_NUM_8
+#define LED_BREATH     GPIO_NUM_7
+#define LED_ALWAYS     GPIO_NUM_6
+#define LEDC_TIMER     LEDC_TIMER_0
+#define LEDC_CHANNEL   LEDC_CHANNEL_0
+#define LED_BREATH_STEP_MS 10
 #define SAMPLE_RATE    48000
 #define FADE_OUT_MS    1800
 #define FRAMES_PER_CHUNK 512
@@ -22,6 +29,80 @@ extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
+
+static bool init_leds(void)
+{
+    const gpio_config_t output_cfg = {
+        .pin_bit_mask = (1ULL << LED_START) | (1ULL << LED_ALWAYS),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE
+    };
+
+    esp_err_t err = gpio_config(&output_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "LED GPIO setup failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    gpio_set_level(LED_START, 0);
+    gpio_set_level(LED_ALWAYS, 1);
+
+    const ledc_timer_config_t timer_cfg = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_8_BIT,
+        .timer_num = LEDC_TIMER,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK
+    };
+    err = ledc_timer_config(&timer_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Breathing LED timer setup failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    const ledc_channel_config_t channel_cfg = {
+        .gpio_num = LED_BREATH,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL,
+        .intr_type = LEDC_INTR_DISABLE,
+        .timer_sel = LEDC_TIMER,
+        .duty = 0,
+        .hpoint = 0
+    };
+    err = ledc_channel_config(&channel_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Breathing LED channel setup failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "LEDs ready: GPIO6 always ON, GPIO7 breathing, GPIO8 starts with sound");
+    return true;
+}
+
+static void breathing_led_task(void *arg)
+{
+    (void)arg;
+    int duty = 0;
+    int direction = 1;
+
+    while (true) {
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL, (uint32_t)duty);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL);
+
+        duty += direction;
+        if (duty >= 255) {
+            duty = 255;
+            direction = -1;
+        } else if (duty <= 0) {
+            duty = 0;
+            direction = 1;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(LED_BREATH_STEP_MS));
+    }
+}
 
 static int16_t read_s16_le(const uint8_t *p)
 {
@@ -180,7 +261,17 @@ static void play_startup_sound_once(void)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Hey Max clean sound-only firmware booting");
+    ESP_LOGI(TAG, "Hey Max startup sound + LED firmware booting");
+
+    if (!init_leds()) {
+        ESP_LOGE(TAG, "LED initialization failed");
+        return;
+    }
+
+    if (xTaskCreate(breathing_led_task, "led_breathe", 2048, NULL, 1, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Could not start breathing LED task");
+        return;
+    }
 
     if (!init_audio()) {
         ESP_LOGE(TAG, "Audio initialization failed; startup sound not played");
@@ -188,5 +279,7 @@ void app_main(void)
     }
 
     vTaskDelay(pdMS_TO_TICKS(100));
+    gpio_set_level(LED_START, 1);
+    ESP_LOGI(TAG, "GPIO8 startup LED ON; starting Camaro sound");
     play_startup_sound_once();
 }
