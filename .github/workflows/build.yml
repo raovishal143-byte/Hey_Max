@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" -vn -ac 1 -ar 16000 -c:a pcm_s16le -f wav main/startup.wav
+          ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" -vn -ac 1 -ar 24000 -c:a pcm_s16le -f wav main/startup.wav
       - name: Build ESP-IDF firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
