@@ -1,38 +1,36 @@
-# Hey Max — ESP32-S3 Hardware Diagnostic
+# Hey Max — Camaro Startup Sound
 
-Standalone diagnostic firmware for the Hey Max prototype. It repeatedly tests the three LEDs and sends two audible test tones to a MAX98357A I2S amplifier.
+Clean, sound-only firmware for the ESP32-S3 and MAX98357A I2S amplifier.
 
-## Wiring
+## Hardware wiring
 
-| Module | Signal | ESP32-S3 GPIO |
-|---|---|---:|
-| MAX98357A | BCLK / BCK | 3 |
-| MAX98357A | LRC / WS | 4 |
-| MAX98357A | DIN | 2 |
-| LED 1 | GPIO | 8 |
-| LED 2 | GPIO | 7 |
-| LED 3 | GPIO | 6 |
+| MAX98357A | ESP32-S3 |
+|---|---:|
+| BCLK / BCK | GPIO 3 |
+| LRC / WS | GPIO 4 |
+| DIN | GPIO 2 |
+| GND | GND |
+| VIN | Supported amplifier supply |
 
-Connect each LED through its own 220–330 ohm current-limiting resistor, with the LED cathode to GND.
+Connect the speaker only to the MAX98357A speaker output terminals. The outputs are bridge-tied: do not connect either speaker terminal to GND.
 
-## Test sequence
+**Important:** MAX98357A SD/EN must be held in its enabled state (normally pulled high). Do not leave SD/EN floating. Keep the amplifier and ESP32 grounds connected.
 
-1. LED 1, LED 2, and LED 3 light one at a time.
-2. All three LEDs light together.
-3. A 440 Hz tone plays, followed by a 660 Hz tone.
-4. The sequence repeats until power is removed.
+## Firmware behavior
 
-Audio uses 16 kHz, 16-bit stereo I2S. Tone amplitude is initially moderate.
+- Plays `sounds/camaro-ss-loud_to use.mp3` once after boot.
+- Converts the source to raw mono PCM16 at 48 kHz during the build.
+- Outputs 48 kHz, 16-bit stereo Philips I2S.
+- Uses a short fade-out at the end.
+- Handles partial I2S writes without skipping the unwritten audio.
+- No LEDs, no wake word, no AI, and no repeated playback.
 
-## MAX98357A checks
+## Build artifact
 
-- Power the amplifier using the supply voltage supported by your breakout board and connect its GND to ESP32 GND.
-- SD/EN must be in its enabled state (normally pulled high); do not leave it floating.
-- Connect the speaker only to the amplifier's speaker output terminals. These outputs are bridge-tied; do not connect either speaker terminal to GND.
-- If LEDs work but there is no sound, check SD/EN, amplifier power, common ground, speaker wiring, and L/R selection.
+The GitHub Actions workflow builds an ESP32-S3 image and merges the bootloader, partition table, and application into one file:
 
-## Build and download
+`Hey_Max_Complete.bin`
 
-Every push to main starts the Build Hey Max Firmware workflow. Open the repository Actions tab, select the latest successful run, and download the artifact named Hey_Max-ESP32-S3-firmware.
+Flash this single file at offset `0x0000`. Do not flash the application-only image at offset `0x0000`.
 
-The artifact contains hey_max.bin, bootloader.bin, and partition-table.bin. For a complete flash, use an ESP-IDF-compatible flashing tool and the flash offsets reported by the build. Do not flash the application binary at offset 0.
+A successful cloud build confirms compilation and image merging. It does not prove the physical amplifier, SD/EN connection, speaker, or playback on the device.
