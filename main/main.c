@@ -21,8 +21,8 @@
 #define LED_MIN_LEVEL  57  /* Gamma-corrected level for about 5% visible duty */
 #define LED_MIN_DUTY   13  /* 5% of 8-bit PWM range */
 #define LED_MAX_LEVEL  255
-#define LED_BREATH_STEP_MS 8
-#define LED_BREATH_STEPS 200
+#define LED_BREATH_STEP_MS 10
+#define LED_BREATH_STEPS 300
 #define SAMPLE_RATE    48000
 #define FADE_OUT_MS    1800
 #define FRAMES_PER_CHUNK 512
