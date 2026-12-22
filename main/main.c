@@ -139,9 +139,17 @@ static void play_startup_sound_once(void) {
     size_t pcm_size = 0;
     size_t wav_size = (size_t)(startup_wav_end - startup_wav_start);
     if (!find_wav_data(startup_wav_start, wav_size, &pcm, &pcm_size)) {
-        ESP_LOGE(TAG, "Embedded WAV invalid; expected mono 16-bit PCM, %d Hz", SAMPLE_RATE);
+        ESP_LOGE(TAG, "Embedded WAV rejected: size=%u bytes, header=%02x %02x %02x %02x",
+                 (unsigned)wav_size,
+                 wav_size > 0 ? startup_wav_start[0] : 0,
+                 wav_size > 1 ? startup_wav_start[1] : 0,
+                 wav_size > 2 ? startup_wav_start[2] : 0,
+                 wav_size > 3 ? startup_wav_start[3] : 0);
+        ESP_LOGE(TAG, "Required format: RIFF/WAVE, mono PCM16, %d Hz", SAMPLE_RATE);
         return;
     }
+    ESP_LOGI(TAG, "WAV accepted: %u bytes PCM, mono PCM16 at %d Hz",
+             (unsigned)pcm_size, SAMPLE_RATE);
 
     size_t total_samples = pcm_size / 2;
     size_t fade_samples = (SAMPLE_RATE * FADE_OUT_MS) / 1000;
@@ -195,11 +203,22 @@ static void led_test(void) {
     leds(false, false, false);
 }
 
+static void startup_sound_task(void *arg) {
+    (void)arg;
+    play_startup_sound_once();
+    vTaskDelete(NULL);
+}
+
 void app_main(void) {
     ESP_LOGI(TAG, "Hey Max safe-startup firmware");
     init_leds();
     init_audio();
-    play_startup_sound_once(); /* One playback per power-up/reset. */
+
+    /* Keep the audio buffer and playback stack away from ESP-IDF's main task. */
+    if (xTaskCreate(startup_sound_task, "startup_sound", 12288, NULL, 5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Could not create startup sound task; continuing with LEDs only");
+    }
+
     while (1) {
         led_test(); /* Original repeating LED test remains unchanged. */
     }
