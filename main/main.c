@@ -1,36 +1,39 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-#include <string.h>
+
 #include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_err.h"
 #include "esp_log.h"
 
-#define PIN_BCLK GPIO_NUM_3
-#define PIN_LRCK GPIO_NUM_4
-#define PIN_DOUT GPIO_NUM_2
-#define SAMPLE_RATE 48000
-#define FADE_OUT_MS 1800
+#define PIN_BCLK       GPIO_NUM_3
+#define PIN_LRCK       GPIO_NUM_4
+#define PIN_DOUT       GPIO_NUM_2
+#define SAMPLE_RATE    48000
+#define FADE_OUT_MS    1800
+#define FRAMES_PER_CHUNK 512
 
-extern const uint8_t startup_wav_start[] asm("_binary_startup_wav_start");
-extern const uint8_t startup_wav_end[] asm("_binary_startup_wav_end");
+/* Raw signed 16-bit little-endian mono PCM, generated at SAMPLE_RATE. */
+extern const uint8_t startup_pcm_start[] asm("_binary_startup_pcm_start");
+extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
 
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
+static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
 
-static uint16_t read_u16_le(const uint8_t *p) {
-    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-static uint32_t read_u32_le(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+static int16_t read_s16_le(const uint8_t *p)
+{
+    uint16_t value = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    return (int16_t)value;
 }
 
-static bool init_audio(void) {
+static bool init_audio(void)
+{
     const i2s_chan_config_t channel_cfg =
         I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+
     esp_err_t err = i2s_new_channel(&channel_cfg, NULL, &tx_chan);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(err));
@@ -49,7 +52,9 @@ static bool init_audio(void) {
             .dout = PIN_DOUT,
             .din = I2S_GPIO_UNUSED,
             .invert_flags = {
-                .mclk_inv = false, .bclk_inv = false, .ws_inv = false
+                .mclk_inv = false,
+                .bclk_inv = false,
+                .ws_inv = false
             }
         }
     };
@@ -61,6 +66,7 @@ static bool init_audio(void) {
         tx_chan = NULL;
         return false;
     }
+
     err = i2s_channel_enable(tx_chan);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2S channel enable failed: %s", esp_err_to_name(err));
@@ -68,119 +74,119 @@ static bool init_audio(void) {
         tx_chan = NULL;
         return false;
     }
-    ESP_LOGI(TAG, "I2S ready: 48 kHz, 16-bit stereo Philips; BCLK GPIO3, LRC GPIO4, DOUT GPIO2");
+
+    ESP_LOGI(TAG,
+        "I2S ready: 48 kHz, 16-bit stereo Philips; BCLK=%d, LRC=%d, DIN=%d",
+        PIN_BCLK, PIN_LRCK, PIN_DOUT);
     return true;
 }
 
-/* Locate RIFF chunks instead of assuming a fixed 44-byte WAV header. */
-static bool find_wav_data(const uint8_t *wav, size_t size,
-                          const uint8_t **pcm, size_t *pcm_size) {
-    if (size < 12 || memcmp(wav, "RIFF", 4) || memcmp(wav + 8, "WAVE", 4))
-        return false;
+/*
+ * Write every byte in the chunk. A short I2S write must not cause the
+ * unwritten tail of an audio chunk to be skipped.
+ */
+static bool write_all(const void *data, size_t length)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+    size_t offset = 0;
 
-    size_t pos = 12;
-    bool valid_format = false;
-    while (pos + 8 <= size) {
-        const uint8_t *chunk = wav + pos;
-        uint32_t chunk_size = read_u32_le(chunk + 4);
-        size_t data_pos = pos + 8;
-        if ((size_t)chunk_size > size - data_pos) return false;
-
-        if (!memcmp(chunk, "fmt ", 4)) {
-            if (chunk_size < 16) return false;
-            uint16_t format = read_u16_le(wav + data_pos);
-            uint16_t channels = read_u16_le(wav + data_pos + 2);
-            uint32_t rate = read_u32_le(wav + data_pos + 4);
-            uint16_t bits = read_u16_le(wav + data_pos + 14);
-            valid_format = (format == 1 && channels == 1 &&
-                            rate == SAMPLE_RATE && bits == 16);
-        } else if (!memcmp(chunk, "data", 4)) {
-            if (!valid_format) return false;
-            *pcm = wav + data_pos;
-            *pcm_size = chunk_size;
-            return true;
-        }
-        pos = data_pos + (size_t)chunk_size + (chunk_size & 1U);
-    }
-    return false;
-}
-
-static void play_startup_sound_once(void) {
-    if (tx_chan == NULL) {
-        ESP_LOGW(TAG, "Audio unavailable; skipping startup sound without rebooting");
-        return;
-    }
-
-    const uint8_t *pcm = NULL;
-    size_t pcm_size = 0;
-    size_t wav_size = (size_t)(startup_wav_end - startup_wav_start);
-    if (!find_wav_data(startup_wav_start, wav_size, &pcm, &pcm_size)) {
-        ESP_LOGE(TAG, "Embedded WAV rejected: size=%u bytes, header=%02x %02x %02x %02x",
-                 (unsigned)wav_size,
-                 wav_size > 0 ? startup_wav_start[0] : 0,
-                 wav_size > 1 ? startup_wav_start[1] : 0,
-                 wav_size > 2 ? startup_wav_start[2] : 0,
-                 wav_size > 3 ? startup_wav_start[3] : 0);
-        ESP_LOGE(TAG, "Required format: RIFF/WAVE, mono PCM16, %d Hz", SAMPLE_RATE);
-        return;
-    }
-    ESP_LOGI(TAG, "WAV accepted: %u bytes PCM, mono PCM16 at %d Hz",
-             (unsigned)pcm_size, SAMPLE_RATE);
-
-    size_t total_samples = pcm_size / 2;
-    size_t fade_samples = (SAMPLE_RATE * FADE_OUT_MS) / 1000;
-    size_t sent_samples = 0;
-    int16_t output[512 * 2];
-
-    ESP_LOGI(TAG, "Playing Camaro startup sound once; fade-out %d ms", FADE_OUT_MS);
-    while (sent_samples < total_samples) {
-        size_t count = total_samples - sent_samples;
-        if (count > 512) count = 512;
-
-        for (size_t i = 0; i < count; ++i) {
-            int16_t sample = (int16_t)read_u16_le(pcm + (sent_samples + i) * 2);
-            size_t remaining = total_samples - (sent_samples + i);
-            float gain = (remaining < fade_samples)
-                ? (float)remaining / (float)fade_samples : 1.0f;
-            int16_t faded = (int16_t)((float)sample * gain);
-            output[2 * i] = faded;
-            output[2 * i + 1] = faded;
-        }
-
+    while (offset < length) {
         size_t written = 0;
         esp_err_t err = i2s_channel_write(
-            tx_chan, output, count * sizeof(int16_t) * 2,
-            &written, pdMS_TO_TICKS(2000));
+            tx_chan,
+            bytes + offset,
+            length - offset,
+            &written,
+            pdMS_TO_TICKS(1000));
+
+        if (written > 0) {
+            if ((written % (2 * sizeof(int16_t))) != 0) {
+                ESP_LOGE(TAG, "I2S returned a non-frame-aligned write: %u bytes",
+                         (unsigned)written);
+                return false;
+            }
+            offset += written;
+        }
+
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "I2S write failed: %s; stopping sound safely",
-                     esp_err_to_name(err));
-            return;
+            ESP_LOGE(TAG, "I2S write failed after %u/%u bytes: %s",
+                     (unsigned)offset, (unsigned)length, esp_err_to_name(err));
+            return false;
         }
-        size_t samples_written = written / (sizeof(int16_t) * 2);
-        if (samples_written == 0) {
-            ESP_LOGE(TAG, "I2S write returned zero bytes; stopping sound safely");
-            return;
+
+        if (written == 0) {
+            ESP_LOGE(TAG, "I2S write made no progress");
+            return false;
         }
-        sent_samples += samples_written;
     }
-    ESP_LOGI(TAG, "Startup sound finished; it will not repeat until next reset");
+
+    return true;
 }
 
-static void startup_sound_task(void *arg) {
-    (void)arg;
-    play_startup_sound_once();
-    vTaskDelete(NULL);
-}
-
-void app_main(void) {
-    ESP_LOGI(TAG, "Hey Max sound-only firmware starting");
-    if (!init_audio()) {
-        ESP_LOGE(TAG, "Audio initialization failed; no LED code is configured");
+static void play_startup_sound_once(void)
+{
+    const size_t pcm_bytes = (size_t)(startup_pcm_end - startup_pcm_start);
+    if (pcm_bytes < 2 || (pcm_bytes % 2) != 0) {
+        ESP_LOGE(TAG, "Embedded PCM size is invalid: %u bytes",
+                 (unsigned)pcm_bytes);
         return;
     }
 
-    /* Run playback on its own stack, separate from ESP-IDF's main task. */
-    if (xTaskCreate(startup_sound_task, "startup_sound", 12288, NULL, 5, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Could not create startup sound task");
+    const size_t total_samples = pcm_bytes / sizeof(int16_t);
+    const size_t fade_samples =
+        ((size_t)SAMPLE_RATE * FADE_OUT_MS) / 1000U;
+
+    ESP_LOGI(TAG, "Startup PCM verified: %u bytes, %u samples, %.2f seconds",
+             (unsigned)pcm_bytes,
+             (unsigned)total_samples,
+             (double)total_samples / (double)SAMPLE_RATE);
+    ESP_LOGI(TAG, "Playing Camaro startup sound once; fade-out %d ms",
+             FADE_OUT_MS);
+
+    size_t sent_samples = 0;
+    while (sent_samples < total_samples) {
+        size_t frames = total_samples - sent_samples;
+        if (frames > FRAMES_PER_CHUNK) {
+            frames = FRAMES_PER_CHUNK;
+        }
+
+        for (size_t i = 0; i < frames; ++i) {
+            const size_t sample_index = sent_samples + i;
+            int32_t sample = read_s16_le(
+                startup_pcm_start + sample_index * sizeof(int16_t));
+
+            const size_t remaining = total_samples - sample_index;
+            if (remaining < fade_samples) {
+                sample = (int32_t)(((int64_t)sample * (int64_t)remaining) /
+                                   (int64_t)fade_samples);
+            }
+
+            const int16_t out = (int16_t)sample;
+            stereo_buffer[2 * i] = out;
+            stereo_buffer[(2 * i) + 1] = out;
+        }
+
+        const size_t bytes_to_write = frames * 2 * sizeof(int16_t);
+        if (!write_all(stereo_buffer, bytes_to_write)) {
+            ESP_LOGE(TAG, "Playback stopped because the I2S transfer failed");
+            return;
+        }
+
+        sent_samples += frames;
     }
+
+    ESP_LOGI(TAG, "Startup sound completed successfully; no repeat until reset");
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "Hey Max clean sound-only firmware booting");
+
+    if (!init_audio()) {
+        ESP_LOGE(TAG, "Audio initialization failed; startup sound not played");
+        return;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+    play_startup_sound_once();
 }
