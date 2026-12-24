@@ -1,36 +1,35 @@
-# Hey Max — Camaro Startup Sound
+# Hey Max — Wi-Fi-triggered Camaro Startup
 
-Clean, sound-only firmware for the ESP32-S3 and MAX98357A I2S amplifier.
+ESP32-S3 + MAX98357A firmware, based on the known-good Build #27 audio implementation.
 
-## Hardware wiring
-
+## Hardware
 | MAX98357A | ESP32-S3 |
 |---|---:|
 | BCLK / BCK | GPIO 3 |
 | LRC / WS | GPIO 4 |
 | DIN | GPIO 2 |
-| GND | GND |
-| VIN | Supported amplifier supply |
 
-Connect the speaker only to the MAX98357A speaker output terminals. The outputs are bridge-tied: do not connect either speaker terminal to GND.
+| LED | ESP32-S3 |
+|---|---:|
+| Startup indicator | GPIO 8 |
+| Breathing indicators | GPIO 6 and GPIO 7 |
 
-**Important:** MAX98357A SD/EN must be held in its enabled state (normally pulled high). Do not leave SD/EN floating. Keep the amplifier and ESP32 grounds connected.
+## Wi-Fi setup
+- On first boot, Hey Max creates a temporary setup network named **Hey-Max-Setup**.
+- Connect your phone to it (setup password: **heymax123**) and open **http://192.168.4.1**.
+- Enter your phone hotspot's exact network name (SSID) and password.
+- Hey Max saves these credentials in local ESP32 NVS flash and restarts.
+- On later boots it automatically connects to the saved hotspot. No need to enter the credentials again while the hotspot name and password remain unchanged.
+- The setup portal is only started when no saved SSID exists. To change saved hotspot details, erase NVS / erase flash and provision again.
 
-## Firmware behavior
+## Startup behavior
+- GPIO 6 and GPIO 7 breathe together, synchronized, with a smooth 6-second full cycle and a 2%-to-100% PWM range.
+- GPIO 8 stays OFF until an HTTP internet reachability check succeeds.
+- Once internet is confirmed after boot, GPIO 8 turns ON and the Camaro startup sound plays once.
+- A Wi-Fi reconnect does not replay the startup sound during the same boot.
+- If the hotspot is temporarily unavailable, the ESP32 keeps retrying the saved network.
 
-- Plays `sounds/camaro-ss-loud_to use.mp3` once after boot.
-- Converts the source to raw mono PCM16 at 48 kHz during the build.
-- Outputs 48 kHz, 16-bit stereo Philips I2S.
-- Uses a short fade-out at the end.
-- Handles partial I2S writes without skipping the unwritten audio.
-- No LEDs, no wake word, no AI, and no repeated playback.
-
-## Build artifact
-
-The GitHub Actions workflow builds an ESP32-S3 image and merges the bootloader, partition table, and application into one file:
-
-`Hey_Max_Complete.bin`
-
-Flash this single file at offset `0x0000`. Do not flash the application-only image at offset `0x0000`.
-
-A successful cloud build confirms compilation and image merging. It does not prove the physical amplifier, SD/EN connection, speaker, or playback on the device.
+## Audio
+- Preserves Build #27's embedded Camaro PCM source, 48 kHz, 16-bit stereo Philips I2S, MAX98357A pins, chunked writes, and 1800 ms fade-out.
+- The workflow merges bootloader, partition table, and application into **Hey_Max_Complete.bin**.
+- Flash this one combined file at offset **0x0000**.
