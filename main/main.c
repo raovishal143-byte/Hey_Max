@@ -206,8 +206,12 @@ static void captive_dns_task(void *arg)
 /* Redirect OS connectivity-check URLs to the local Wi-Fi setup page. */
 static esp_err_t captive_redirect_handler(httpd_req_t *req)
 {
+    /* Android/iOS captive-network probes must be redirected to the local portal.
+       Do not cache this response: every probe should be able to trigger sign-in. */
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache, must-revalidate");
+    httpd_resp_set_hdr(req, "Pragma", "no-cache");
     return httpd_resp_send(req, NULL, 0);
 }
 
@@ -303,6 +307,20 @@ static void start_setup_portal(void)
         const httpd_uri_t save = { .uri = "/save", .method = HTTP_POST, .handler = setup_save_handler };
         httpd_register_uri_handler(server, &root);
         httpd_register_uri_handler(server, &save);
+
+        /* Explicit probe paths used by Android, Apple and Windows captive-network checks.
+           Wildcard fallback below catches other plain-HTTP connectivity probes. */
+        const httpd_uri_t android_probe = { .uri = "/generate_204", .method = HTTP_GET, .handler = captive_redirect_handler };
+        const httpd_uri_t android_probe_alt = { .uri = "/gen_204", .method = HTTP_GET, .handler = captive_redirect_handler };
+        const httpd_uri_t apple_probe = { .uri = "/hotspot-detect.html", .method = HTTP_GET, .handler = captive_redirect_handler };
+        const httpd_uri_t windows_probe = { .uri = "/connecttest.txt", .method = HTTP_GET, .handler = captive_redirect_handler };
+        const httpd_uri_t windows_probe_alt = { .uri = "/ncsi.txt", .method = HTTP_GET, .handler = captive_redirect_handler };
+        httpd_register_uri_handler(server, &android_probe);
+        httpd_register_uri_handler(server, &android_probe_alt);
+        httpd_register_uri_handler(server, &apple_probe);
+        httpd_register_uri_handler(server, &windows_probe);
+        httpd_register_uri_handler(server, &windows_probe_alt);
+
         const httpd_uri_t captive = { .uri = "/*", .method = HTTP_GET, .handler = captive_redirect_handler };
         httpd_register_uri_handler(server, &captive);
     }
