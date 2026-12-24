@@ -21,6 +21,13 @@ jobs:
           test -s main/startup.pcm
           python3 -c "import os; p='main/startup.pcm'; n=os.path.getsize(p); assert n > 0 and n % 2 == 0, f'Invalid PCM size: {n}'; print(f'PCM asset verified: {n} bytes')"
 
+      - name: Convert Max intro MP3 to raw PCM
+        run: |
+          ffmpeg -y -i "sounds/Max intro.mp3" \
+            -vn -ac 1 -ar 48000 -c:a pcm_s16le -f s16le main/max_intro.pcm
+          test -s main/max_intro.pcm
+          python3 -c "import os; p='main/max_intro.pcm'; n=os.path.getsize(p); assert n > 0 and n % 2 == 0, f'Invalid PCM size: {n}'; print(f'Max intro PCM verified: {n} bytes')"
+
       - name: Build ESP-IDF firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
