@@ -42,6 +42,8 @@
 /* Raw signed 16-bit little-endian mono PCM, generated at SAMPLE_RATE. */
 extern const uint8_t startup_pcm_start[] asm("_binary_startup_pcm_start");
 extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
+extern const uint8_t max_intro_pcm_start[] asm("_binary_max_intro_pcm_start");
+extern const uint8_t max_intro_pcm_end[]   asm("_binary_max_intro_pcm_end");
 
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
@@ -626,7 +628,45 @@ static void play_startup_sound_once(void)
         sent_samples += frames;
     }
 
-    ESP_LOGI(TAG, "Startup sound completed successfully; no repeat until reset");
+    ESP_LOGI(TAG, "Camaro startup sound completed; waiting 3 seconds before Max intro");
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    play_max_intro_once();
+}
+
+static void play_max_intro_once(void)
+{
+    const size_t pcm_bytes = (size_t)(max_intro_pcm_end - max_intro_pcm_start);
+    if (pcm_bytes < 2 || (pcm_bytes % 2) != 0) {
+        ESP_LOGE(TAG, "Max intro PCM size is invalid: %u bytes",
+                 (unsigned)pcm_bytes);
+        return;
+    }
+
+    const size_t total_samples = pcm_bytes / sizeof(int16_t);
+    ESP_LOGI(TAG, "Playing Max intro once: %u bytes, %.2f seconds",
+             (unsigned)pcm_bytes,
+             (double)total_samples / (double)SAMPLE_RATE);
+
+    size_t sent_samples = 0;
+    while (sent_samples < total_samples) {
+        size_t frames = total_samples - sent_samples;
+        if (frames > FRAMES_PER_CHUNK) frames = FRAMES_PER_CHUNK;
+
+        for (size_t i = 0; i < frames; ++i) {
+            const int16_t sample = read_s16_le(
+                max_intro_pcm_start + (sent_samples + i) * sizeof(int16_t));
+            stereo_buffer[2 * i] = sample;
+            stereo_buffer[(2 * i) + 1] = sample;
+        }
+
+        if (!write_all(stereo_buffer, frames * 2 * sizeof(int16_t))) {
+            ESP_LOGE(TAG, "Max intro playback stopped because the I2S transfer failed");
+            return;
+        }
+        sent_samples += frames;
+    }
+
+    ESP_LOGI(TAG, "Max intro completed successfully");
 }
 
 void app_main(void)
