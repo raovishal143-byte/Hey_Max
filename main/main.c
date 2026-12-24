@@ -176,22 +176,29 @@ static void captive_dns_task(void *arg)
         }
         if (pos + 5 > (size_t)length || packet[pos] != 0) continue;
         uint16_t qtype = ((uint16_t)packet[pos + 1] << 8) | packet[pos + 2];
-        if (qtype != 1) continue; /* A records only */
+        if (qtype != 1 && qtype != 28) continue; /* A and AAAA queries */
 
         size_t answer_pos = pos + 5;
-        packet[2] = 0x81; packet[3] = 0x80; /* response, recursion available */
-        packet[6] = 0; packet[7] = 1;     /* one answer */
+        packet[2] = 0x81; packet[3] = 0x80; /* successful DNS response */
+        packet[6] = 0; packet[7] = (qtype == 1) ? 1 : 0;
         packet[8] = 0; packet[9] = 0;
         packet[10] = 0; packet[11] = 0;
-        const uint8_t answer[] = {
-            0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01,
-            0x00, 0x00, 0x00, 0x3C, 0x00, 0x04,
-            192, 168, 4, 1
-        };
-        if (answer_pos + sizeof(answer) <= sizeof(packet)) {
-            memcpy(packet + answer_pos, answer, sizeof(answer));
-            sendto(sock, packet, answer_pos + sizeof(answer), 0,
+
+        if (qtype == 28) {
+            /* No IPv6 address is hosted; return NOERROR/NODATA instead of timing out. */
+            sendto(sock, packet, answer_pos, 0,
                    (struct sockaddr *)&client, client_len);
+        } else {
+            const uint8_t answer[] = {
+                0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01,
+                0x00, 0x00, 0x00, 0x3C, 0x00, 0x04,
+                192, 168, 4, 1
+            };
+            if (answer_pos + sizeof(answer) <= sizeof(packet)) {
+                memcpy(packet + answer_pos, answer, sizeof(answer));
+                sendto(sock, packet, answer_pos + sizeof(answer), 0,
+                       (struct sockaddr *)&client, client_len);
+            }
         }
     }
 }
