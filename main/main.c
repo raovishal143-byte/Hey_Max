@@ -52,8 +52,7 @@ static void play_startup_sound_once(void);
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_SSID_KEY  "ssid"
 #define WIFI_NVS_PASS_KEY  "password"
-#define SETUP_AP_SSID      "Hey-Max-Setup"
-#define SETUP_AP_PASSWORD  "heymax123"
+#define SETUP_AP_SSID      "Hey Max"
 
 static volatile bool wifi_has_ip = false;
 static volatile bool startup_triggered = false;
@@ -279,11 +278,10 @@ static void start_setup_portal(void)
 {
     wifi_config_t ap_cfg = {0};
     strncpy((char *)ap_cfg.ap.ssid, SETUP_AP_SSID, sizeof(ap_cfg.ap.ssid));
-    strncpy((char *)ap_cfg.ap.password, SETUP_AP_PASSWORD, sizeof(ap_cfg.ap.password));
     ap_cfg.ap.ssid_len = strlen(SETUP_AP_SSID);
     ap_cfg.ap.channel = 1;
     ap_cfg.ap.max_connection = 2;
-    ap_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ap_cfg.ap.authmode = WIFI_AUTH_OPEN;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -301,8 +299,8 @@ static void start_setup_portal(void)
         const httpd_uri_t captive = { .uri = "/*", .method = HTTP_GET, .handler = captive_redirect_handler };
         httpd_register_uri_handler(server, &captive);
     }
-    ESP_LOGI(TAG, "Wi-Fi setup AP ready: connect to '%s' (password: %s), then open http://192.168.4.1",
-             SETUP_AP_SSID, SETUP_AP_PASSWORD);
+    ESP_LOGI(TAG, "Open Wi-Fi setup network ready: connect to '%s'; setup page should open automatically (fallback: http://192.168.4.1)",
+             SETUP_AP_SSID);
 }
 
 static void init_wifi_and_saved_credentials(void)
