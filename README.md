@@ -15,8 +15,8 @@ ESP32-S3 + MAX98357A firmware, based on the known-good Build #27 audio implement
 | Breathing indicators | GPIO 6 and GPIO 7 |
 
 ## Wi-Fi setup
-- On first boot, Hey Max creates a temporary setup network named **Hey-Max-Setup**.
-- Connect your phone to it (setup password: **heymax123**). Hey Max runs wildcard DNS and redirects common Android, iPhone, and Windows captive-portal checks to its setup page, so the phone should offer to open the login page automatically. If your phone does not show the pop-up, open **http://192.168.4.1** manually.
+- On first boot, Hey Max creates a temporary, password-free Wi-Fi network named **Hey Max**.
+- Tap **Hey Max** in your phone Wi-Fi list. The phone should offer to open the captive setup page automatically; if it does not, open **http://192.168.4.1** manually. No setup password is required. Hey Max runs wildcard DNS and redirects common Android, iPhone, and Windows captive-portal checks to its setup page, so the phone should offer to open the login page automatically. If your phone does not show the pop-up, open **http://192.168.4.1** manually.
 - Enter your phone hotspot's exact network name (SSID) and password.
 - Hey Max saves these credentials in local ESP32 NVS flash and restarts.
 - On later boots it automatically connects to the saved hotspot. No need to enter the credentials again while the hotspot name and password remain unchanged.
