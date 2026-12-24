@@ -8,6 +8,15 @@
 #include "driver/i2s_std.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_http_server.h"
+#include "esp_http_client.h"
+#include "nvs_flash.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 #define PIN_BCLK       GPIO_NUM_3
 #define PIN_LRCK       GPIO_NUM_4
@@ -18,8 +27,8 @@
 #define LEDC_TIMER     LEDC_TIMER_0
 #define LEDC_CHANNEL_7 LEDC_CHANNEL_0
 #define LEDC_CHANNEL_6 LEDC_CHANNEL_1
-#define LED_MIN_LEVEL  57  /* Gamma-corrected level for about 5% visible duty */
-#define LED_MIN_DUTY   13  /* 5% of 8-bit PWM range */
+#define LED_MIN_LEVEL  36  /* Gamma-corrected level for approximately 2% PWM duty */
+#define LED_MIN_DUTY   5   /* approximately 2% of 8-bit PWM range */
 #define LED_MAX_LEVEL  255
 #define LED_BREATH_STEP_MS 10
 #define LED_BREATH_STEPS 300
@@ -34,6 +43,233 @@ extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
+
+#define WIFI_NVS_NAMESPACE "wifi_cfg"
+#define WIFI_NVS_SSID_KEY  "ssid"
+#define WIFI_NVS_PASS_KEY  "password"
+#define SETUP_AP_SSID      "Hey-Max-Setup"
+#define SETUP_AP_PASSWORD  "heymax123"
+
+static volatile bool wifi_has_ip = false;
+static volatile bool startup_triggered = false;
+static bool internet_task_started = false;
+static int wifi_retry_count = 0;
+static esp_netif_t *setup_netif = NULL;
+
+static void start_startup_sequence(void)
+{
+    if (startup_triggered) return;
+    startup_triggered = true;
+    gpio_set_level(LED_START, 1);
+    ESP_LOGI(TAG, "Internet confirmed: GPIO8 ON; playing Camaro startup sound");
+    play_startup_sound_once();
+}
+
+static bool internet_is_reachable(void)
+{
+    esp_http_client_config_t config = {
+        .url = "http://connectivitycheck.gstatic.com/generate_204",
+        .timeout_ms = 5000,
+        .disable_auto_redirect = true
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) return false;
+    esp_err_t err = esp_http_client_perform(client);
+    int status = (err == ESP_OK) ? esp_http_client_get_status_code(client) : 0;
+    esp_http_client_cleanup(client);
+    return (err == ESP_OK && status == 204);
+}
+
+static void internet_watch_task(void *arg)
+{
+    (void)arg;
+    while (!startup_triggered) {
+        if (wifi_has_ip && internet_is_reachable()) {
+            start_startup_sequence();
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    vTaskDelete(NULL);
+}
+
+static void start_internet_watch(void)
+{
+    if (internet_task_started) return;
+    internet_task_started = true;
+    if (xTaskCreate(internet_watch_task, "internet_watch", 4096, NULL, 3, NULL) != pdPASS) {
+        internet_task_started = false;
+        ESP_LOGE(TAG, "Could not start internet-check task");
+    }
+}
+
+static void wifi_event_handler(void *arg, esp_event_base_t event_base,
+                               int32_t event_id, void *event_data)
+{
+    (void)arg; (void)event_data;
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_has_ip = false;
+        wifi_retry_count++;
+        ESP_LOGW(TAG, "Hotspot disconnected; reconnect attempt %d", wifi_retry_count);
+        esp_wifi_connect();
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        wifi_has_ip = true;
+        wifi_retry_count = 0;
+        ESP_LOGI(TAG, "Hotspot connected; checking actual internet access");
+        start_internet_watch();
+    }
+}
+
+static void url_decode(char *dst, const char *src)
+{
+    while (*src) {
+        if (*src == '+') { *dst++ = ' '; src++; }
+        else if (*src == '%' && src[1] && src[2]) {
+            char hex[3] = { src[1], src[2], 0 };
+            *dst++ = (char)strtol(hex, NULL, 16);
+            src += 3;
+        } else { *dst++ = *src++; }
+    }
+    *dst = 0;
+}
+
+static esp_err_t setup_page_handler(httpd_req_t *req)
+{
+    const char page[] =
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Hey Max Wi-Fi</title></head><body style='font-family:Arial;max-width:420px;margin:40px auto;padding:16px'>"
+        "<h2>Connect Hey Max</h2><p>Enter your phone hotspot name and password. These are saved on the device.</p>"
+        "<form method='POST' action='/save'><label>Hotspot name (SSID)</label><br>"
+        "<input name='ssid' maxlength='32' required style='width:100%;padding:10px;margin:8px 0 16px'>"
+        "<label>Hotspot password</label><br><input name='password' type='password' maxlength='64' "
+        "style='width:100%;padding:10px;margin:8px 0 16px'><button style='padding:12px 20px'>Save Wi-Fi</button>"
+        "</form></body></html>";
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, page, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t setup_save_handler(httpd_req_t *req)
+{
+    if (req->content_len <= 0 || req->content_len >= 256) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid form");
+        return ESP_FAIL;
+    }
+    char body[256] = {0};
+    int received = httpd_req_recv(req, body, req->content_len);
+    if (received <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Could not read form");
+        return ESP_FAIL;
+    }
+    body[received] = 0;
+    char raw_ssid[96] = {0}, raw_pass[160] = {0};
+    char *ssid_field = strstr(body, "ssid=");
+    char *pass_field = strstr(body, "password=");
+    if (!ssid_field) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Hotspot name is required");
+        return ESP_FAIL;
+    }
+    ssid_field += 5;
+    char *ssid_end = strchr(ssid_field, '&');
+    size_t ssid_len = ssid_end ? (size_t)(ssid_end - ssid_field) : strlen(ssid_field);
+    if (ssid_len >= sizeof(raw_ssid)) ssid_len = sizeof(raw_ssid) - 1;
+    memcpy(raw_ssid, ssid_field, ssid_len);
+    if (pass_field) {
+        pass_field += 9;
+        size_t pass_len = strcspn(pass_field, "&");
+        if (pass_len >= sizeof(raw_pass)) pass_len = sizeof(raw_pass) - 1;
+        memcpy(raw_pass, pass_field, pass_len);
+    }
+    char ssid[33] = {0}, password[65] = {0};
+    url_decode(ssid, raw_ssid);
+    url_decode(password, raw_pass);
+    if (strlen(ssid) == 0 || strlen(ssid) > 32 || strlen(password) > 64) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid hotspot details");
+        return ESP_FAIL;
+    }
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_SSID_KEY, ssid);
+    if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_PASS_KEY, password);
+    if (err == ESP_OK) err = nvs_commit(nvs);
+    if (err == ESP_OK) nvs_close(nvs);
+    else {
+        if (nvs) nvs_close(nvs);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save Wi-Fi");
+        return ESP_FAIL;
+    }
+    httpd_resp_sendstr(req, "Wi-Fi details saved. Hey Max is restarting and will connect to your hotspot.");
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    esp_restart();
+    return ESP_OK;
+}
+
+static void start_setup_portal(void)
+{
+    wifi_config_t ap_cfg = {0};
+    strncpy((char *)ap_cfg.ap.ssid, SETUP_AP_SSID, sizeof(ap_cfg.ap.ssid));
+    strncpy((char *)ap_cfg.ap.password, SETUP_AP_PASSWORD, sizeof(ap_cfg.ap.password));
+    ap_cfg.ap.ssid_len = strlen(SETUP_AP_SSID);
+    ap_cfg.ap.channel = 1;
+    ap_cfg.ap.max_connection = 2;
+    ap_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    httpd_config_t server_cfg = HTTPD_DEFAULT_CONFIG();
+    httpd_handle_t server = NULL;
+    if (httpd_start(&server, &server_cfg) == ESP_OK) {
+        const httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = setup_page_handler };
+        const httpd_uri_t save = { .uri = "/save", .method = HTTP_POST, .handler = setup_save_handler };
+        httpd_register_uri_handler(server, &root);
+        httpd_register_uri_handler(server, &save);
+    }
+    ESP_LOGI(TAG, "Wi-Fi setup AP ready: connect to '%s' (password: %s), then open http://192.168.4.1",
+             SETUP_AP_SSID, SETUP_AP_PASSWORD);
+}
+
+static void init_wifi_and_saved_credentials(void)
+{
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        nvs_err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(nvs_err);
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    setup_netif = esp_netif_create_default_wifi_ap();
+    wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
+
+    char ssid[33] = {0}, password[65] = {0};
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        size_t ssid_len = sizeof(ssid), pass_len = sizeof(password);
+        nvs_get_str(nvs, WIFI_NVS_SSID_KEY, ssid, &ssid_len);
+        nvs_get_str(nvs, WIFI_NVS_PASS_KEY, password, &pass_len);
+        nvs_close(nvs);
+    }
+    if (ssid[0] == 0) {
+        ESP_LOGW(TAG, "No saved hotspot. Starting first-time phone setup portal.");
+        start_setup_portal();
+        return;
+    }
+
+    wifi_config_t sta_cfg = {0};
+    strncpy((char *)sta_cfg.sta.ssid, ssid, sizeof(sta_cfg.sta.ssid));
+    strncpy((char *)sta_cfg.sta.password, password, sizeof(sta_cfg.sta.password));
+    sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_LOGI(TAG, "Connecting to saved phone hotspot '%s'", ssid);
+}
 
 static bool init_leds(void)
 {
@@ -96,11 +332,11 @@ static bool init_leds(void)
         return false;
     }
 
-    ESP_LOGI(TAG, "LEDs ready: GPIO6 and GPIO7 breathe together smoothly, 5-100%%");
+    ESP_LOGI(TAG, "LEDs ready: GPIO6 and GPIO7 breathe together smoothly, 2-100%%; 6-second cycle");
     return true;
 }
 
-/* Gamma-like curve maps the 5-100% perceived brightness range. */
+/* Gamma-like curve maps the 2-100% brightness range. */
 static uint32_t led_perceptual_duty(int level)
 {
     return (uint32_t)(((int64_t)level * level + 254) / 255);
@@ -296,7 +532,7 @@ static void play_startup_sound_once(void)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Hey Max startup sound + LED firmware booting");
+    ESP_LOGI(TAG, "Hey Max Wi-Fi-triggered startup firmware booting");
 
     if (!init_leds()) {
         ESP_LOGE(TAG, "LED initialization failed");
@@ -313,8 +549,5 @@ void app_main(void)
         return;
     }
 
-    vTaskDelay(pdMS_TO_TICKS(100));
-    gpio_set_level(LED_START, 1);
-    ESP_LOGI(TAG, "GPIO8 startup LED ON; starting Camaro sound");
-    play_startup_sound_once();
+    init_wifi_and_saved_credentials();
 }
