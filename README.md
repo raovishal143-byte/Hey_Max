@@ -39,3 +39,6 @@ ESP32-S3 + MAX98357A firmware, based on the known-good Build #27 audio implement
 ## Startup sound sequence — Build 41 + Max intro
 
 After internet connectivity is confirmed, GPIO8 turns ON and the embedded Camaro startup sound plays once. After the Camaro sound has completely finished, firmware waits **3 seconds**, then plays **`sounds/Max intro.mp3`** once. The intro is converted to 48 kHz, 16-bit mono PCM during the GitHub Actions build and embedded in the firmware. Both sounds play locally through the MAX98357A speaker; no network streaming is needed for startup audio.
+
+
+Build 41 baseline extended with Max intro audio. The firmware plays the Camaro startup sound, waits 3 seconds after it ends, then plays `Max intro.mp3` once.
