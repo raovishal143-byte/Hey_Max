@@ -18,6 +18,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
 
 #define PIN_BCLK       GPIO_NUM_3
 #define PIN_LRCK       GPIO_NUM_4
@@ -138,6 +140,71 @@ static void url_decode(char *dst, const char *src)
     *dst = 0;
 }
 
+
+/* Wildcard DNS: make phone captive-portal probes resolve to Hey Max. */
+static void captive_dns_task(void *arg)
+{
+    (void)arg;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) {
+        ESP_LOGE(TAG, "Could not create captive DNS socket");
+        vTaskDelete(NULL);
+        return;
+    }
+    struct sockaddr_in server = {0};
+    server.sin_family = AF_INET;
+    server.sin_port = htons(53);
+    server.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(sock, (struct sockaddr *)&server, sizeof(server)) < 0) {
+        ESP_LOGE(TAG, "Could not bind captive DNS port 53");
+        close(sock);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    for (;;) {
+        uint8_t packet[512];
+        struct sockaddr_in client = {0};
+        socklen_t client_len = sizeof(client);
+        int length = recvfrom(sock, packet, sizeof(packet), 0,
+                              (struct sockaddr *)&client, &client_len);
+        if (length < 17 || (packet[2] & 0x80)) continue;
+
+        size_t pos = 12;
+        while (pos < (size_t)length && packet[pos] != 0) {
+            if ((packet[pos] & 0xC0) == 0xC0) break;
+            pos += (size_t)packet[pos] + 1;
+        }
+        if (pos + 5 > (size_t)length || packet[pos] != 0) continue;
+        uint16_t qtype = ((uint16_t)packet[pos + 1] << 8) | packet[pos + 2];
+        if (qtype != 1) continue; /* A records only */
+
+        size_t answer_pos = pos + 5;
+        packet[2] = 0x81; packet[3] = 0x80; /* response, recursion available */
+        packet[6] = 0; packet[7] = 1;     /* one answer */
+        packet[8] = 0; packet[9] = 0;
+        packet[10] = 0; packet[11] = 0;
+        const uint8_t answer[] = {
+            0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x3C, 0x00, 0x04,
+            192, 168, 4, 1
+        };
+        if (answer_pos + sizeof(answer) <= sizeof(packet)) {
+            memcpy(packet + answer_pos, answer, sizeof(answer));
+            sendto(sock, packet, answer_pos + sizeof(answer), 0,
+                   (struct sockaddr *)&client, client_len);
+        }
+    }
+}
+
+/* Redirect OS connectivity-check URLs to the local Wi-Fi setup page. */
+static esp_err_t captive_redirect_handler(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    return httpd_resp_send(req, NULL, 0);
+}
+
 static esp_err_t setup_page_handler(httpd_req_t *req)
 {
     const char page[] =
@@ -220,13 +287,19 @@ static void start_setup_portal(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+    if (xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Could not start captive DNS task");
+    }
     httpd_config_t server_cfg = HTTPD_DEFAULT_CONFIG();
+    server_cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t server = NULL;
     if (httpd_start(&server, &server_cfg) == ESP_OK) {
         const httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = setup_page_handler };
         const httpd_uri_t save = { .uri = "/save", .method = HTTP_POST, .handler = setup_save_handler };
         httpd_register_uri_handler(server, &root);
         httpd_register_uri_handler(server, &save);
+        const httpd_uri_t captive = { .uri = "/*", .method = HTTP_GET, .handler = captive_redirect_handler };
+        httpd_register_uri_handler(server, &captive);
     }
     ESP_LOGI(TAG, "Wi-Fi setup AP ready: connect to '%s' (password: %s), then open http://192.168.4.1",
              SETUP_AP_SSID, SETUP_AP_PASSWORD);
@@ -267,7 +340,7 @@ static void init_wifi_and_saved_credentials(void)
     wifi_config_t sta_cfg = {0};
     strncpy((char *)sta_cfg.sta.ssid, ssid, sizeof(sta_cfg.sta.ssid));
     strncpy((char *)sta_cfg.sta.password, password, sizeof(sta_cfg.sta.password));
-    sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
