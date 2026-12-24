@@ -2,7 +2,7 @@ name: Build Hey Max Firmware
 
 on:
   push:
-    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing" ]
+    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing" ]
   workflow_dispatch:
 
 jobs:
