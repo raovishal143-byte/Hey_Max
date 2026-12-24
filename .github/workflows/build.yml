@@ -2,7 +2,7 @@ name: Build Hey Max Firmware
 
 on:
   push:
-    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing" ]
+    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing", "build41-replacement-intro" ]
   workflow_dispatch:
 
 jobs:
@@ -19,7 +19,9 @@ jobs:
           ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" \
             -vn -ac 1 -ar 48000 -c:a pcm_s16le -f s16le main/startup.pcm
           test -s main/startup.pcm
-          python3 -c "import os; p='main/startup.pcm'; n=os.path.getsize(p); assert n > 0 and n % 2 == 0, f'Invalid PCM size: {n}'; print(f'PCM asset verified: {n} bytes')"
+          ffmpeg -y -i "sounds/intro.mp3" -vn -ac 1 -ar 48000 -c:a pcm_s16le -f s16le main/intro.pcm
+          test -s main/intro.pcm
+          python3 -c "import os; files=['main/startup.pcm','main/intro.pcm']; [(lambda p: (lambda n: (print(f'{p}: {n} bytes'), (_ for _ in ()).throw(AssertionError(f'Invalid PCM size: {n}')) if n <= 0 or n % 2 else None))(os.path.getsize(p)))(p) for p in files]"
 
       - name: Build ESP-IDF firmware
         uses: espressif/esp-idf-ci-action@v1
@@ -48,7 +50,7 @@ jobs:
       - name: Upload single flashable firmware
         uses: actions/upload-artifact@v4
         with:
-          name: Hey_Max-Clean-Startup-Sound-Firmware
+          name: Hey_Max-Build41-Replacement-Intro-Firmware
           path: Hey_Max_Complete.bin
           if-no-files-found: error
           retention-days: 30
