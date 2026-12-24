@@ -42,12 +42,15 @@
 /* Raw signed 16-bit little-endian mono PCM, generated at SAMPLE_RATE. */
 extern const uint8_t startup_pcm_start[] asm("_binary_startup_pcm_start");
 extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
+extern const uint8_t intro_pcm_start[] asm("_binary_intro_pcm_start");
+extern const uint8_t intro_pcm_end[]   asm("_binary_intro_pcm_end");
 
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
 
 static void play_startup_sound_once(void);
+static void play_intro_sound_once(void);
 
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_SSID_KEY  "ssid"
@@ -67,6 +70,9 @@ static void start_startup_sequence(void)
     gpio_set_level(LED_START, 1);
     ESP_LOGI(TAG, "Internet confirmed: GPIO8 ON; playing Camaro startup sound");
     play_startup_sound_once();
+    ESP_LOGI(TAG, "Camaro sound finished; waiting 3 seconds before Max intro");
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    play_intro_sound_once();
 }
 
 static bool internet_is_reachable(void)
@@ -627,6 +633,47 @@ static void play_startup_sound_once(void)
     }
 
     ESP_LOGI(TAG, "Startup sound completed successfully; no repeat until reset");
+}
+
+
+static void play_intro_sound_once(void)
+{
+    const size_t pcm_bytes = (size_t)(intro_pcm_end - intro_pcm_start);
+    if (pcm_bytes < 2 || (pcm_bytes % 2) != 0) {
+        ESP_LOGE(TAG, "Intro PCM size is invalid: %u bytes", (unsigned)pcm_bytes);
+        return;
+    }
+
+    const size_t total_samples = pcm_bytes / sizeof(int16_t);
+    const size_t fade_samples = (SAMPLE_RATE * 500U) / 1000U;
+    ESP_LOGI(TAG, "Playing replacement Max intro once: %u bytes, %.2f seconds",
+             (unsigned)pcm_bytes, (double)total_samples / (double)SAMPLE_RATE);
+
+    size_t sent_samples = 0;
+    while (sent_samples < total_samples) {
+        size_t frames = total_samples - sent_samples;
+        if (frames > FRAMES_PER_CHUNK) frames = FRAMES_PER_CHUNK;
+
+        for (size_t i = 0; i < frames; ++i) {
+            const size_t sample_index = sent_samples + i;
+            int32_t sample = read_s16_le(intro_pcm_start + sample_index * sizeof(int16_t));
+            const size_t remaining = total_samples - sample_index;
+            if (remaining < fade_samples) {
+                sample = (int32_t)(((int64_t)sample * (int64_t)remaining) /
+                                   (int64_t)fade_samples);
+            }
+            const int16_t out = (int16_t)sample;
+            stereo_buffer[2 * i] = out;
+            stereo_buffer[(2 * i) + 1] = out;
+        }
+
+        if (!write_all(stereo_buffer, frames * 2 * sizeof(int16_t))) {
+            ESP_LOGE(TAG, "Intro playback stopped because the I2S transfer failed");
+            return;
+        }
+        sent_samples += frames;
+    }
+    ESP_LOGI(TAG, "Replacement Max intro completed successfully");
 }
 
 void app_main(void)
