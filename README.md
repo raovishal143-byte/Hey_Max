@@ -34,3 +34,8 @@ ESP32-S3 + MAX98357A firmware, based on the known-good Build #27 audio implement
 - Preserves Build #27's embedded Camaro PCM source, 48 kHz, 16-bit stereo Philips I2S, MAX98357A pins, chunked writes, and 1800 ms fade-out.
 - The workflow merges bootloader, partition table, and application into **Hey_Max_Complete.bin**.
 - Flash this one combined file at offset **0x0000**.
+
+
+## Startup sound sequence (Max intro)
+
+After internet connectivity is confirmed, GPIO8 turns on and the Camaro startup sound plays once. When the Camaro sound has completely finished, the firmware waits 3 seconds and plays `sounds/Max intro.mp3` once. The intro is converted to 48 kHz, 16-bit mono PCM during the GitHub Actions build and embedded in the firmware; no SD card or network streaming is needed for either startup sound.
