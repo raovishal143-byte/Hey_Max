@@ -26,11 +26,11 @@ ESP32-S3 + MAX98357A firmware, based on the known-good Build #27 audio implement
 ## Startup behavior
 - GPIO 6 and GPIO 7 breathe together, synchronized, with a smooth 6-second full cycle and a 2%-to-100% PWM range.
 - GPIO 8 stays OFF until an HTTP internet reachability check succeeds.
-- Once internet is confirmed after boot, GPIO 8 turns ON and the Camaro startup sound plays once.
+- Once internet is confirmed after boot, GPIO 8 turns ON and the Camaro startup sound plays once. After the Camaro sound has fully finished, firmware waits 3 seconds, then plays `sounds/intro.mp3` once.
 - A Wi-Fi reconnect does not replay the startup sound during the same boot.
 - If the hotspot is temporarily unavailable, the ESP32 keeps retrying the saved network.
 
 ## Audio
-- Preserves Build #27's embedded Camaro PCM source, 48 kHz, 16-bit stereo Philips I2S, MAX98357A pins, chunked writes, and 1800 ms fade-out.
+- Preserves Build #41's embedded Camaro PCM source, 48 kHz, 16-bit stereo Philips I2S, MAX98357A pins, chunked writes, and 1800 ms fade-out. The replacement `sounds/intro.mp3` is embedded as 48 kHz mono PCM and played after the 3-second gap, with a short 500 ms fade-out.
 - The workflow merges bootloader, partition table, and application into **Hey_Max_Complete.bin**.
 - Flash this one combined file at offset **0x0000**.
