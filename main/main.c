@@ -50,6 +50,7 @@ static i2s_chan_handle_t tx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
 
 static void play_startup_sound_once(void);
+static void play_max_intro_once(void);
 
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_SSID_KEY  "ssid"
