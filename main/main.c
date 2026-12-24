@@ -14,6 +14,7 @@
 #include "esp_http_server.h"
 #include "esp_http_client.h"
 #include "nvs_flash.h"
+#include "esp_system.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -43,6 +44,8 @@ extern const uint8_t startup_pcm_end[]   asm("_binary_startup_pcm_end");
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
+
+static void play_startup_sound_once(void);
 
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_SSID_KEY  "ssid"
@@ -188,7 +191,7 @@ static esp_err_t setup_save_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid hotspot details");
         return ESP_FAIL;
     }
-    nvs_handle_t nvs;
+    nvs_handle_t nvs = 0;
     esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &nvs);
     if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_SSID_KEY, ssid);
     if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_PASS_KEY, password);
