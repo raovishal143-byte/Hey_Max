@@ -13,6 +13,9 @@
 #include "esp_netif.h"
 #include "esp_http_server.h"
 #include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "mbedtls/base64.h"
+#include "cJSON.h"
 #include "nvs_flash.h"
 #include "esp_system.h"
 #include <string.h>
@@ -567,38 +570,211 @@ static bool init_microphone(void)
     return true;
 }
 
-/* Temporary bring-up test: sample locally and report signal level; audio is not uploaded. */
+#define VOICE_FRAME_SAMPLES MIC_READ_FRAMES
+#define VOICE_MAX_SECONDS 4
+#define VOICE_END_SILENCE_FRAMES 22
+#define VOICE_START_THRESHOLD 450
+#define GEMINI_MODEL "gemini-3.5-flash-lite"
+#define GEMINI_RESPONSE_MAX 12288
+
+typedef struct {
+    char *data;
+    size_t length;
+    size_t capacity;
+} gemini_http_response_t;
+
+static esp_err_t gemini_http_event(esp_http_client_event_t *evt)
+{
+    gemini_http_response_t *response = (gemini_http_response_t *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->data_len > 0 && response) {
+        size_t needed = response->length + (size_t)evt->data_len + 1;
+        if (needed > response->capacity) {
+            size_t new_capacity = response->capacity ? response->capacity : 2048;
+            while (new_capacity < needed && new_capacity < GEMINI_RESPONSE_MAX) new_capacity *= 2;
+            if (new_capacity > GEMINI_RESPONSE_MAX) new_capacity = GEMINI_RESPONSE_MAX;
+            if (needed > new_capacity) return ESP_FAIL;
+            char *grown = realloc(response->data, new_capacity);
+            if (!grown) return ESP_ERR_NO_MEM;
+            response->data = grown;
+            response->capacity = new_capacity;
+        }
+        memcpy(response->data + response->length, evt->data, (size_t)evt->data_len);
+        response->length += (size_t)evt->data_len;
+        response->data[response->length] = 0;
+    }
+    return ESP_OK;
+}
+
+static void ask_gemini_with_audio(const int16_t *audio, size_t sample_count)
+{
+    if (!gemini_api_key[0] || !wifi_has_ip || sample_count < 4000) {
+        ESP_LOGW(TAG, "Gemini request skipped: API key/Wi-Fi unavailable or clip too short");
+        return;
+    }
+
+    const size_t audio_bytes = sample_count * sizeof(int16_t);
+    const size_t b64_capacity = 4 * ((audio_bytes + 2) / 3) + 1;
+    unsigned char *b64 = malloc(b64_capacity);
+    if (!b64) {
+        ESP_LOGE(TAG, "Not enough heap for audio encoding");
+        return;
+    }
+    size_t b64_length = 0;
+    int mret = mbedtls_base64_encode(b64, b64_capacity, &b64_length,
+                                     (const unsigned char *)audio, audio_bytes);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "Audio base64 encoding failed: -0x%04x", -mret);
+        free(b64);
+        return;
+    }
+
+    const char *prompt =
+        "You are Max, a friendly concise male car voice assistant. "
+        "Understand spoken English and natural Indian Hinglish. "
+        "Reply in natural Indian Hinglish, in one or two short sentences. "
+        "Do not claim to perform actions you cannot perform. "
+        "Respond to the user's spoken request; do not merely transcribe it.";
+
+    const char *json_prefix =
+        "{\"contents\":[{\"parts\":[{\"text\":\"You are Max, a friendly concise male car voice assistant. "
+        "Understand spoken English and natural Indian Hinglish. Reply in natural Indian Hinglish in one or two short sentences. "
+        "Do not claim to perform actions you cannot perform. Respond to the spoken request.\"},"
+        "{\"inline_data\":{\"mime_type\":\"audio/pcm;rate=16000\",\"data\":\"";
+    const char *json_suffix = "\"}}]}],\"generationConfig\":{\"temperature\":0.4,\"maxOutputTokens\":120}}";
+    (void)prompt;
+
+    size_t request_length = strlen(json_prefix) + b64_length + strlen(json_suffix) + 1;
+    char *request = malloc(request_length);
+    if (!request) {
+        ESP_LOGE(TAG, "Not enough heap for Gemini request");
+        free(b64);
+        return;
+    }
+    snprintf(request, request_length, "%s%s%s", json_prefix, b64, json_suffix);
+    free(b64);
+
+    gemini_http_response_t response = {0};
+    esp_http_client_config_t config = {
+        .url = "https://generativelanguage.googleapis.com/v1beta/models/" GEMINI_MODEL ":generateContent",
+        .method = HTTP_METHOD_POST,
+        .timeout_ms = 45000,
+        .buffer_size = 4096,
+        .event_handler = gemini_http_event,
+        .user_data = &response,
+        .crt_bundle_attach = esp_crt_bundle_attach
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        ESP_LOGE(TAG, "Could not create Gemini HTTPS client");
+        free(request);
+        return;
+    }
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_header(client, "x-goog-api-key", gemini_api_key);
+    esp_http_client_set_post_field(client, request, (int)strlen(request));
+
+    ESP_LOGI(TAG, "Sending %.2f seconds of speech to Gemini model %s",
+             (double)sample_count / MIC_SAMPLE_RATE, GEMINI_MODEL);
+    esp_err_t err = esp_http_client_perform(client);
+    int status = esp_http_client_get_status_code(client);
+    if (err == ESP_OK && status >= 200 && status < 300 && response.data) {
+        cJSON *root = cJSON_Parse(response.data);
+        cJSON *candidates = cJSON_GetObjectItem(root, "candidates");
+        cJSON *candidate = cJSON_GetArrayItem(candidates, 0);
+        cJSON *content = cJSON_GetObjectItem(candidate, "content");
+        cJSON *parts = cJSON_GetObjectItem(content, "parts");
+        cJSON *part = cJSON_GetArrayItem(parts, 0);
+        cJSON *text = cJSON_GetObjectItem(part, "text");
+        if (cJSON_IsString(text) && text->valuestring) {
+            ESP_LOGI(TAG, "MAX GEMINI RESPONSE: %s", text->valuestring);
+        } else {
+            ESP_LOGW(TAG, "Gemini returned no text. Response: %s", response.data);
+        }
+        if (root) cJSON_Delete(root);
+    } else {
+        ESP_LOGE(TAG, "Gemini request failed: %s, HTTP %d",
+                 esp_err_to_name(err), status);
+        if (response.data) ESP_LOGE(TAG, "Gemini error body: %s", response.data);
+    }
+
+    esp_http_client_cleanup(client);
+    free(response.data);
+    free(request);
+}
+
+/* Development voice test: VAD captures speech automatically and sends it to Gemini.
+   This is not the final 'Max' wake-word detector; any nearby speech can trigger it. */
 static void microphone_test_task(void *arg)
 {
     (void)arg;
-    int32_t samples[MIC_READ_FRAMES];
-    uint32_t report_counter = 0;
+    int32_t raw[VOICE_FRAME_SAMPLES];
+    const size_t max_samples = MIC_SAMPLE_RATE * VOICE_MAX_SECONDS;
+    int16_t *audio = malloc(max_samples * sizeof(int16_t));
+    if (!audio) {
+        ESP_LOGE(TAG, "Could not allocate speech capture buffer");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    size_t captured = 0;
+    unsigned int silence_frames = 0;
+    bool recording = false;
+    ESP_LOGI(TAG, "Gemini voice test ready: speak a short command; this test has no wake-word yet");
+
     while (true) {
+        if (!wifi_has_ip || !gemini_api_key[0]) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+
         size_t bytes_read = 0;
-        esp_err_t err = i2s_channel_read(rx_chan, samples, sizeof(samples),
+        esp_err_t err = i2s_channel_read(rx_chan, raw, sizeof(raw),
                                          &bytes_read, pdMS_TO_TICKS(1000));
         if (err != ESP_OK || bytes_read == 0) {
             ESP_LOGW(TAG, "INMP441 read issue: %s (%u bytes)",
                      esp_err_to_name(err), (unsigned)bytes_read);
-            vTaskDelay(pdMS_TO_TICKS(250));
             continue;
         }
-        int32_t peak = 0;
+
         size_t count = bytes_read / sizeof(int32_t);
+        int64_t abs_sum = 0;
         for (size_t i = 0; i < count; ++i) {
-            /* INMP441 carries 24-bit signed audio in the upper bits of each 32-bit slot. */
-            int32_t value = samples[i] >> 8;
-            int32_t magnitude = (value == INT32_MIN) ? INT32_MAX : abs(value);
-            if (magnitude > peak) peak = magnitude;
+            int32_t s16 = raw[i] >> 16;
+            abs_sum += (s16 < 0) ? -(int64_t)s16 : (int64_t)s16;
         }
-        if (++report_counter >= 32) {
-            ESP_LOGI(TAG, "INMP441 signal check: peak=%ld (24-bit scale); speak near mic to test",
-                     (long)peak);
-            report_counter = 0;
+        int32_t average = count ? (int32_t)(abs_sum / count) : 0;
+
+        if (!recording) {
+            if (average >= VOICE_START_THRESHOLD) {
+                recording = true;
+                captured = 0;
+                silence_frames = 0;
+                ESP_LOGI(TAG, "Speech detected (average level %ld); recording command",
+                         (long)average);
+            } else {
+                continue;
+            }
+        }
+
+        size_t room = max_samples - captured;
+        size_t to_copy = (count < room) ? count : room;
+        for (size_t i = 0; i < to_copy; ++i) audio[captured + i] = (int16_t)(raw[i] >> 16);
+        captured += to_copy;
+
+        if (average < (VOICE_START_THRESHOLD / 2)) silence_frames++;
+        else silence_frames = 0;
+
+        if (silence_frames >= VOICE_END_SILENCE_FRAMES || captured >= max_samples) {
+            recording = false;
+            ESP_LOGI(TAG, "Speech capture complete: %u samples", (unsigned)captured);
+            ask_gemini_with_audio(audio, captured);
+            captured = 0;
+            silence_frames = 0;
+            vTaskDelay(pdMS_TO_TICKS(1200));
+            ESP_LOGI(TAG, "Ready for next spoken command (wake-word not enabled yet)");
         }
     }
 }
-
 static bool init_audio(void)
 {
     const i2s_chan_config_t channel_cfg =
