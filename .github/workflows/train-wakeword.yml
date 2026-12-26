@@ -26,6 +26,14 @@ jobs:
           ref: main
           path: tiny-keyword-spotting
 
+      - name: Cache downloaded datasets and generated speech
+        uses: actions/cache@v4
+        with:
+          path: tiny-keyword-spotting/datasets
+          key: hey-max-kws-data-v1-${{ runner.os }}-${{ hashFiles('tiny-keyword-spotting/datasets/requirements.txt') }}
+          restore-keys: |
+            hey-max-kws-data-v1-${{ runner.os }}-
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -85,11 +93,34 @@ jobs:
           assert '"music": paths.MUSIC,' not in runner
           print("Training dataset configuration verified.")
           PY
+          # Use a smaller but still multi-speaker training set to shorten first-time generation
+          # and training. Keep all remaining negative-source ratios summing to 1.0.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("config.py")
+          c = p.read_text()
+          updates = {
+              "RATIO_NEAR_MISS          = 0.25": "RATIO_NEAR_MISS          = 0.30",
+              "RATIO_GENERIC            = 0.25": "RATIO_GENERIC            = 0.25",
+              "RATIO_GSC                = 0.2": "RATIO_GSC                = 0.25",
+              "RATIO_PURE_NOISE         = 0.2": "RATIO_PURE_NOISE         = 0.20",
+              "GENERIC_COUNT    = 10000": "GENERIC_COUNT    = 5000",
+              "TARGET_UNKNOWN_COUNT     = 12000": "TARGET_UNKNOWN_COUNT     = 8000",
+              "MAX_EPOCHS    = 100": "MAX_EPOCHS    = 60",
+              "PATIENCE      = 10": "PATIENCE      = 8",
+          }
+          for old, new in updates.items():
+              if c.count(old) != 1:
+                  raise SystemExit(f"Expected one config value {old!r}; found {c.count(old)}")
+              c = c.replace(old, new)
+          p.write_text(c)
+          print("Applied faster training profile: 5k generic, 5k positive, 2.5k near-miss, 8k unknown/epoch, max 60 epochs.")
+          PY
 
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
         run: |
-          python run_all.py --wake-word "hey max"
+          python run_all.py --wake-word "hey max" --pos-count 5000 --near-miss-count 2500
 
       - name: Package model, synthetic samples, evaluation and license
         working-directory: tiny-keyword-spotting
