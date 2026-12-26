@@ -1,0 +1,66 @@
+name: Train Hey Max Wake Word
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout Hey Max project
+        uses: actions/checkout@v4
+        with:
+          path: hey-max
+
+      - name: Checkout standalone wake-word training tool
+        uses: actions/checkout@v4
+        with:
+          repository: hsiang26/tiny-keyword-spotting
+          ref: main
+          path: tiny-keyword-spotting
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tiny-keyword-spotting/requirements.txt
+
+      - name: Train custom "Hey Max" model and synthesize speech samples
+        working-directory: tiny-keyword-spotting
+        run: |
+          python run_all.py --wake-word "hey max"
+
+      - name: Package model, synthetic samples, evaluation and license
+        working-directory: tiny-keyword-spotting
+        run: |
+          set -euo pipefail
+          MODEL_DIR="$(find models -mindepth 1 -maxdepth 1 -type d -name 'hey_max_*' | sort | tail -n 1)"
+          test -n "$MODEL_DIR"
+          test -s "$MODEL_DIR/model_int8.tflite"
+          test -s "$MODEL_DIR/metadata.json"
+          mkdir -p ../hey-max-wakeword-package
+          cp -a "$MODEL_DIR" ../hey-max-wakeword-package/model
+          cp -a datasets/tts/hey_max/positive ../hey-max-wakeword-package/synthetic-positive-audio
+          cp -a datasets/tts/hey_max/negative ../hey-max-wakeword-package/synthetic-near-miss-audio
+          cp LICENSE ../hey-max-wakeword-package/TRAINING-TOOL-LICENSE-GPL-3.0.txt
+          printf '%s\n' \
+            'Wake phrase: Hey Max' \
+            'Training samples are synthetic TTS; no user voice recordings were supplied.' \
+            'This package is a training result only. It is not yet integrated into ESP32 firmware.' \
+            'The training utility was checked out and run unmodified from hsiang26/tiny-keyword-spotting (GPL-3.0).' \
+            > ../hey-max-wakeword-package/README.txt
+          tar -czf ../Hey_Max_Wakeword_Training_Package.tar.gz -C .. hey-max-wakeword-package
+          ls -lh ../Hey_Max_Wakeword_Training_Package.tar.gz
+
+      - name: Upload trained model and generated audio samples
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hey-Max-Wakeword-Training-Package
+          path: Hey_Max_Wakeword_Training_Package.tar.gz
+          if-no-files-found: error
+          retention-days: 30
