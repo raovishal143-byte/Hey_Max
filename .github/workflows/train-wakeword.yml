@@ -39,6 +39,8 @@ jobs:
           # The upstream FMA dataset uses a dataset loading script. Hugging Face
           # datasets v4 removed support for these scripts, so pin the last v3 line.
           sed -i 's/datasets>=2.14/datasets>=2.14,<4/' datasets/requirements.txt
+          # Allow the FMA loader's reviewed dataset script, pinned to an immutable commit.
+          sed -i 's/streaming=True)/streaming=True, trust_remote_code=True, revision="039ff9b049ab4240f2a389a9d1fc6d0a14ba2cb0")/' datasets/prepare.py
 
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
