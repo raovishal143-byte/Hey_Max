@@ -33,6 +33,13 @@ jobs:
           cache: pip
           cache-dependency-path: tiny-keyword-spotting/requirements.txt
 
+      - name: Keep Hugging Face dataset-script compatibility
+        working-directory: tiny-keyword-spotting
+        run: |
+          # The upstream FMA dataset uses a dataset loading script. Hugging Face
+          # datasets v4 removed support for these scripts, so pin the last v3 line.
+          sed -i 's/datasets>=2.14/datasets>=2.14,<4/' datasets/requirements.txt
+
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
         run: |
