@@ -40,7 +40,21 @@ jobs:
           # datasets v4 removed support for these scripts, so pin the last v3 line.
           sed -i 's/datasets>=2.14/datasets>=2.14,<4/' datasets/requirements.txt
           # Allow the FMA loader's reviewed dataset script, pinned to an immutable commit.
-          sed -i 's/streaming=True)/streaming=True, trust_remote_code=True, revision="039ff9b049ab4240f2a389a9d1fc6d0a14ba2cb0")/' datasets/prepare.py
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("datasets/prepare.py")
+          source = p.read_text()
+          old = 'split="train", streaming=True)'
+          new = 'split="train", streaming=True, trust_remote_code=True, revision="039ff9b049ab4240f2a389a9d1fc6d0a14ba2cb0")'
+          if source.count(old) != 1:
+              raise SystemExit(f"Expected exactly one FMA loader call to patch; found {source.count(old)}")
+          p.write_text(source.replace(old, new))
+          print("Patched FMA loader:")
+          for line in p.read_text().splitlines():
+              if "load_dataset(FMA_HF" in line:
+                  print(line)
+          PY
+          grep -n 'load_dataset(FMA_HF' datasets/prepare.py
 
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
