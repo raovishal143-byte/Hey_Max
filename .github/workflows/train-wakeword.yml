@@ -55,6 +55,29 @@ jobs:
                   print(line)
           PY
           grep -n 'load_dataset(FMA_HF' datasets/prepare.py
+          # FMA's remote ZIP cannot be seeked by the streaming reader in this runner.
+          # FMA is an optional negative-background source; disable it cleanly and
+          # retain speech commands, generated near-misses, generic speech and noise.
+          python - <<'PY'
+          from pathlib import Path
+          cfg = Path("config.py")
+          c = cfg.read_text()
+          for old, new in (("RATIO_FMA                = 0.1", "RATIO_FMA                = 0.0"),
+                           ("MIX_PROB_FMA             = 0.6", "MIX_PROB_FMA             = 0.0")):
+              if c.count(old) != 1:
+                  raise SystemExit(f"Expected one config entry: {old!r}; found {c.count(old)}")
+              c = c.replace(old, new)
+          cfg.write_text(c)
+          runner = Path("run_all.py")
+          r = runner.read_text()
+          entry = '        "music": paths.MUSIC,\\n'
+          if r.count(entry) != 1:
+              raise SystemExit(f"Expected one optional music dataset entry; found {r.count(entry)}")
+          runner.write_text(r.replace(entry, ""))
+          print("Disabled optional FMA download and FMA mixing; retained all other training data.")
+          PY
+          grep -n 'RATIO_FMA\\|MIX_PROB_FMA' config.py
+          grep -n '"music": paths.MUSIC' run_all.py && exit 1 || true
 
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
