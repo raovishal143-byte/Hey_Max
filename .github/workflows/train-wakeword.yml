@@ -77,7 +77,11 @@ jobs:
           print("Disabled optional FMA download and FMA mixing; retained all other training data.")
           PY
           grep -n 'RATIO_FMA\\|MIX_PROB_FMA' config.py
-          grep -n '"music": paths.MUSIC' run_all.py && exit 1 || true
+          if grep -n '"music": paths.MUSIC' run_all.py; then
+            echo "FMA/music dataset check was not removed" >&2
+            exit 1
+          fi
+          echo "Training dataset configuration verified."
 
       - name: Train custom "Hey Max" model and synthesize speech samples
         working-directory: tiny-keyword-spotting
