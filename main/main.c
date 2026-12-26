@@ -47,6 +47,14 @@ extern const uint8_t intro_pcm_end[]   asm("_binary_intro_pcm_end");
 
 static const char *TAG = "HEY_MAX_AUDIO";
 static i2s_chan_handle_t tx_chan = NULL;
+
+/* INMP441 I2S microphone: SD=GPIO11, SCK/BCLK=GPIO12, WS=GPIO13; L/R tied to GND selects LEFT. */
+#define MIC_SD_PIN GPIO_NUM_11
+#define MIC_BCLK_PIN GPIO_NUM_12
+#define MIC_WS_PIN GPIO_NUM_13
+#define MIC_SAMPLE_RATE 16000
+#define MIC_READ_FRAMES 512
+static i2s_chan_handle_t rx_chan = NULL;
 static int16_t stereo_buffer[FRAMES_PER_CHUNK * 2];
 
 static void play_startup_sound_once(void);
@@ -513,6 +521,84 @@ static int16_t read_s16_le(const uint8_t *p)
     return (int16_t)value;
 }
 
+/* Configure INMP441 input independently from the existing MAX98357A output channel. */
+static bool init_microphone(void)
+{
+    const i2s_chan_config_t channel_cfg =
+        I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    esp_err_t err = i2s_new_channel(&channel_cfg, NULL, &rx_chan);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "INMP441 RX channel allocation failed: %s", esp_err_to_name(err));
+        rx_chan = NULL;
+        return false;
+    }
+
+    i2s_std_config_t config = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MIC_SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
+            I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = MIC_BCLK_PIN,
+            .ws = MIC_WS_PIN,
+            .dout = I2S_GPIO_UNUSED,
+            .din = MIC_SD_PIN,
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false }
+        }
+    };
+    config.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
+
+    err = i2s_channel_init_std_mode(rx_chan, &config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "INMP441 I2S setup failed: %s", esp_err_to_name(err));
+        i2s_del_channel(rx_chan);
+        rx_chan = NULL;
+        return false;
+    }
+    err = i2s_channel_enable(rx_chan);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "INMP441 RX enable failed: %s", esp_err_to_name(err));
+        i2s_del_channel(rx_chan);
+        rx_chan = NULL;
+        return false;
+    }
+    ESP_LOGI(TAG, "INMP441 ready: 16 kHz, 32-bit I2S, LEFT channel; SD=%d BCLK=%d WS=%d",
+             MIC_SD_PIN, MIC_BCLK_PIN, MIC_WS_PIN);
+    return true;
+}
+
+/* Temporary bring-up test: sample locally and report signal level; audio is not uploaded. */
+static void microphone_test_task(void *arg)
+{
+    (void)arg;
+    int32_t samples[MIC_READ_FRAMES];
+    uint32_t report_counter = 0;
+    while (true) {
+        size_t bytes_read = 0;
+        esp_err_t err = i2s_channel_read(rx_chan, samples, sizeof(samples),
+                                         &bytes_read, pdMS_TO_TICKS(1000));
+        if (err != ESP_OK || bytes_read == 0) {
+            ESP_LOGW(TAG, "INMP441 read issue: %s (%u bytes)",
+                     esp_err_to_name(err), (unsigned)bytes_read);
+            vTaskDelay(pdMS_TO_TICKS(250));
+            continue;
+        }
+        int32_t peak = 0;
+        size_t count = bytes_read / sizeof(int32_t);
+        for (size_t i = 0; i < count; ++i) {
+            /* INMP441 carries 24-bit signed audio in the upper bits of each 32-bit slot. */
+            int32_t value = samples[i] >> 8;
+            int32_t magnitude = (value == INT32_MIN) ? INT32_MAX : abs(value);
+            if (magnitude > peak) peak = magnitude;
+        }
+        if (++report_counter >= 32) {
+            ESP_LOGI(TAG, "INMP441 signal check: peak=%ld (24-bit scale); speak near mic to test",
+                     (long)peak);
+            report_counter = 0;
+        }
+    }
+}
+
 static bool init_audio(void)
 {
     const i2s_chan_config_t channel_cfg =
@@ -720,6 +806,14 @@ void app_main(void)
     if (!init_audio()) {
         ESP_LOGE(TAG, "Audio initialization failed; startup sound not played");
         return;
+    }
+
+    if (init_microphone()) {
+        if (xTaskCreate(microphone_test_task, "mic_test", 3072, NULL, 2, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "Could not start INMP441 diagnostic task");
+        }
+    } else {
+        ESP_LOGW(TAG, "INMP441 unavailable; continuing with startup/Wi-Fi features");
     }
 
     init_wifi_and_saved_credentials();
