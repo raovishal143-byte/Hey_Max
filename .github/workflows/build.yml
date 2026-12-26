@@ -2,7 +2,7 @@ name: Build Hey Max Firmware
 
 on:
   push:
-    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing", "build41-replacement-intro" ]
+    branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing", "build41-replacement-intro", "build54-gemini-max-wakeword" ]
   workflow_dispatch:
 
 jobs:
@@ -50,7 +50,7 @@ jobs:
       - name: Upload single flashable firmware
         uses: actions/upload-artifact@v4
         with:
-          name: Hey_Max-Build41-Replacement-Intro-Firmware
+          name: Hey_Max-Gemini-Max-Wakeword-Firmware
           path: Hey_Max_Complete.bin
           if-no-files-found: error
           retention-days: 30
