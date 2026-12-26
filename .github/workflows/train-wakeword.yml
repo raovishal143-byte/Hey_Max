@@ -70,7 +70,7 @@ jobs:
           cfg.write_text(c)
           runner = Path("run_all.py")
           r = runner.read_text()
-          entry = '        "music": paths.MUSIC,\\n'
+          entry = '        "music": paths.MUSIC,\n'
           if r.count(entry) != 1:
               raise SystemExit(f"Expected one optional music dataset entry; found {r.count(entry)}")
           runner.write_text(r.replace(entry, ""))
