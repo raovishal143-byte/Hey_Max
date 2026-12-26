@@ -55,7 +55,11 @@ static void play_intro_sound_once(void);
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_SSID_KEY  "ssid"
 #define WIFI_NVS_PASS_KEY  "password"
+#define GEMINI_NVS_KEY     "gemini_key"
+#define GEMINI_API_KEY_MAX 128
 #define SETUP_AP_SSID      "Hey Max"
+
+static char gemini_api_key[GEMINI_API_KEY_MAX + 1] = {0};
 
 static volatile bool wifi_has_ip = false;
 static volatile bool startup_triggered = false;
@@ -230,7 +234,10 @@ static esp_err_t setup_page_handler(httpd_req_t *req)
         "<form method='POST' action='/save'><label>Hotspot name (SSID)</label><br>"
         "<input name='ssid' maxlength='32' required style='width:100%;padding:10px;margin:8px 0 16px'>"
         "<label>Hotspot password</label><br><input name='password' type='password' maxlength='64' "
-        "style='width:100%;padding:10px;margin:8px 0 16px'><button style='padding:12px 20px'>Save Wi-Fi</button>"
+        "style='width:100%;padding:10px;margin:8px 0 16px'>"
+        "<label>Google Gemini API Key</label><br><input name='api_key' type='password' maxlength='128' required "
+        "autocomplete='off' style='width:100%;padding:10px;margin:8px 0 16px'>"
+        "<button style='padding:12px 20px'>Save Wi-Fi &amp; AI</button>"
         "</form></body></html>";
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, page, HTTPD_RESP_USE_STRLEN);
@@ -238,22 +245,27 @@ static esp_err_t setup_page_handler(httpd_req_t *req)
 
 static esp_err_t setup_save_handler(httpd_req_t *req)
 {
-    if (req->content_len <= 0 || req->content_len >= 256) {
+    if (req->content_len <= 0 || req->content_len >= 512) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid form");
         return ESP_FAIL;
     }
-    char body[256] = {0};
-    int received = httpd_req_recv(req, body, req->content_len);
-    if (received <= 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Could not read form");
-        return ESP_FAIL;
+    char body[512] = {0};
+    int received = 0;
+    while (received < req->content_len) {
+        int n = httpd_req_recv(req, body + received, req->content_len - received);
+        if (n <= 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Could not read form");
+            return ESP_FAIL;
+        }
+        received += n;
     }
     body[received] = 0;
-    char raw_ssid[96] = {0}, raw_pass[160] = {0};
+    char raw_ssid[96] = {0}, raw_pass[160] = {0}, raw_key[200] = {0};
     char *ssid_field = strstr(body, "ssid=");
     char *pass_field = strstr(body, "password=");
-    if (!ssid_field) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Hotspot name is required");
+    char *key_field = strstr(body, "api_key=");
+    if (!ssid_field || !key_field) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Hotspot name and Gemini API key are required");
         return ESP_FAIL;
     }
     ssid_field += 5;
@@ -267,25 +279,35 @@ static esp_err_t setup_save_handler(httpd_req_t *req)
         if (pass_len >= sizeof(raw_pass)) pass_len = sizeof(raw_pass) - 1;
         memcpy(raw_pass, pass_field, pass_len);
     }
-    char ssid[33] = {0}, password[65] = {0};
+    key_field += 8;
+    size_t key_len = strcspn(key_field, "&");
+    if (key_len >= sizeof(raw_key)) key_len = sizeof(raw_key) - 1;
+    memcpy(raw_key, key_field, key_len);
+
+    char ssid[33] = {0}, password[65] = {0}, api_key[GEMINI_API_KEY_MAX + 1] = {0};
     url_decode(ssid, raw_ssid);
     url_decode(password, raw_pass);
-    if (strlen(ssid) == 0 || strlen(ssid) > 32 || strlen(password) > 64) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid hotspot details");
+    url_decode(api_key, raw_key);
+    if (strlen(ssid) == 0 || strlen(ssid) > 32 || strlen(password) > 64 ||
+        strlen(api_key) < 20 || strlen(api_key) > GEMINI_API_KEY_MAX) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid hotspot details or Gemini API key");
         return ESP_FAIL;
     }
     nvs_handle_t nvs = 0;
     esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &nvs);
     if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_SSID_KEY, ssid);
     if (err == ESP_OK) err = nvs_set_str(nvs, WIFI_NVS_PASS_KEY, password);
+    if (err == ESP_OK) err = nvs_set_str(nvs, GEMINI_NVS_KEY, api_key);
     if (err == ESP_OK) err = nvs_commit(nvs);
-    if (err == ESP_OK) nvs_close(nvs);
-    else {
+    if (err == ESP_OK) {
+        strncpy(gemini_api_key, api_key, sizeof(gemini_api_key) - 1);
+        nvs_close(nvs);
+    } else {
         if (nvs) nvs_close(nvs);
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save Wi-Fi");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save Wi-Fi and AI settings");
         return ESP_FAIL;
     }
-    httpd_resp_sendstr(req, "Wi-Fi details saved. Hey Max is restarting and will connect to your hotspot.");
+    httpd_resp_sendstr(req, "Wi-Fi and Gemini settings saved. Hey Max is restarting.");
     vTaskDelay(pdMS_TO_TICKS(1200));
     esp_restart();
     return ESP_OK;
@@ -356,9 +378,14 @@ static void init_wifi_and_saved_credentials(void)
     esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READONLY, &nvs);
     if (err == ESP_OK) {
         size_t ssid_len = sizeof(ssid), pass_len = sizeof(password);
+        size_t key_len = sizeof(gemini_api_key);
         nvs_get_str(nvs, WIFI_NVS_SSID_KEY, ssid, &ssid_len);
         nvs_get_str(nvs, WIFI_NVS_PASS_KEY, password, &pass_len);
+        if (nvs_get_str(nvs, GEMINI_NVS_KEY, gemini_api_key, &key_len) != ESP_OK) {
+            gemini_api_key[0] = 0;
+        }
         nvs_close(nvs);
+        ESP_LOGI(TAG, "Gemini API key %s in device storage", gemini_api_key[0] ? "found" : "not configured");
     }
     if (ssid[0] == 0) {
         ESP_LOGW(TAG, "No saved hotspot. Starting first-time phone setup portal.");
