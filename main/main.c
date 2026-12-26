@@ -639,7 +639,7 @@ static void ask_gemini_with_audio(const int16_t *audio, size_t sample_count)
         "{\"contents\":[{\"parts\":[{\"text\":\"You are Max, a friendly concise male car voice assistant. "
         "Understand spoken English and natural Indian Hinglish. Reply in natural Indian Hinglish in one or two short sentences. "
         "Do not claim to perform actions you cannot perform. Respond to the spoken request.\"},"
-        "{\"inline_data\":{\"mime_type\":\"audio/pcm;rate=16000\",\"data\":\"";
+        "{\"inlineData\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"";
     const char *json_suffix = "\"}}]}],\"generationConfig\":{\"temperature\":0.4,\"maxOutputTokens\":120}}";
     (void)prompt;
 
