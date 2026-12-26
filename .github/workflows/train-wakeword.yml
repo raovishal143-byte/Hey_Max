@@ -2,6 +2,9 @@ name: Train Hey Max Wake Word
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ "build54-gemini-max-wakeword" ]
+    paths: [ ".github/workflows/train-wakeword.yml" ]
 
 permissions:
   contents: read
