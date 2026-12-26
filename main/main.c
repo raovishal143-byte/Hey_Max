@@ -571,7 +571,7 @@ static bool init_microphone(void)
 }
 
 #define VOICE_FRAME_SAMPLES MIC_READ_FRAMES
-#define VOICE_MAX_SECONDS 4
+#define VOICE_MAX_SECONDS 3
 #define VOICE_END_SILENCE_FRAMES 22
 #define VOICE_START_THRESHOLD 450
 #define GEMINI_MODEL "gemini-3.5-flash-lite"
@@ -614,19 +614,7 @@ static void ask_gemini_with_audio(const int16_t *audio, size_t sample_count)
 
     const size_t audio_bytes = sample_count * sizeof(int16_t);
     const size_t b64_capacity = 4 * ((audio_bytes + 2) / 3) + 1;
-    unsigned char *b64 = malloc(b64_capacity);
-    if (!b64) {
-        ESP_LOGE(TAG, "Not enough heap for audio encoding");
-        return;
-    }
     size_t b64_length = 0;
-    int mret = mbedtls_base64_encode(b64, b64_capacity, &b64_length,
-                                     (const unsigned char *)audio, audio_bytes);
-    if (mret != 0) {
-        ESP_LOGE(TAG, "Audio base64 encoding failed: -0x%04x", -mret);
-        free(b64);
-        return;
-    }
 
     const char *prompt =
         "You are Max, a friendly concise male car voice assistant. "
@@ -643,15 +631,24 @@ static void ask_gemini_with_audio(const int16_t *audio, size_t sample_count)
     const char *json_suffix = "\"}}]}],\"generationConfig\":{\"temperature\":0.4,\"maxOutputTokens\":120}}";
     (void)prompt;
 
-    size_t request_length = strlen(json_prefix) + b64_length + strlen(json_suffix) + 1;
-    char *request = malloc(request_length);
+    const size_t prefix_length = strlen(json_prefix);
+    const size_t suffix_length = strlen(json_suffix);
+    size_t request_capacity = prefix_length + b64_capacity + suffix_length + 1;
+    char *request = malloc(request_capacity);
     if (!request) {
         ESP_LOGE(TAG, "Not enough heap for Gemini request");
-        free(b64);
         return;
     }
-    snprintf(request, request_length, "%s%s%s", json_prefix, b64, json_suffix);
-    free(b64);
+    memcpy(request, json_prefix, prefix_length);
+    int mret = mbedtls_base64_encode((unsigned char *)request + prefix_length,
+                                     b64_capacity, &b64_length,
+                                     (const unsigned char *)audio, audio_bytes);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "Audio base64 encoding failed: -0x%04x", -mret);
+        free(request);
+        return;
+    }
+    memcpy(request + prefix_length + b64_length, json_suffix, suffix_length + 1);
 
     gemini_http_response_t response = {0};
     esp_http_client_config_t config = {
