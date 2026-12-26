@@ -54,3 +54,5 @@ jobs:
           path: Hey_Max_Complete.bin
           if-no-files-found: error
           retention-days: 30
+
+# Wake-word integration build: validate ESP-TFLite-Micro dependency resolution.
