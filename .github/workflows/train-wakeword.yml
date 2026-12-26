@@ -1,4 +1,5 @@
 name: Train Hey Max Wake Word
+# Manual optimized training rerun requested 2026-12-26
 
 on:
   workflow_dispatch:
