@@ -5,12 +5,26 @@ on:
     branches: [ "main", "startup-sound-fade", "jarvis-audio-config", "clean-startup-sound", "alternating-led-breathing", "wifi-auto-startup-2pct-breathing", "build41-replacement-intro", "build54-gemini-max-wakeword" ]
   workflow_dispatch:
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download trained Hey Max wake-word model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p main/wakeword
+          gh run download 52065187611 --repo raovishal143-byte/Hey_Max --name Hey-Max-Wakeword-Model-Only --dir main/wakeword
+          test -s main/wakeword/model_int8.tflite
+          test -s main/wakeword/metadata.json
+          ls -lh main/wakeword/
 
       - name: Convert Camaro startup MP3 to raw PCM
         run: |
