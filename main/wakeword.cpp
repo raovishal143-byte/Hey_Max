@@ -1,5 +1,6 @@
 #include "wakeword.h"
 
+#include <inttypes.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
@@ -21,9 +22,6 @@ static tflite::MicroMutableOpResolver<9> resolver;
 
 static bool add_model_ops()
 {
-    /* Exact builtin operator codes parsed from this trained FlatBuffer:
-       AVERAGE_POOL_2D, CONV_2D, DEPTHWISE_CONV_2D, SHAPE,
-       STRIDED_SLICE, PACK, RESHAPE, FULLY_CONNECTED, SOFTMAX. */
     return resolver.AddAveragePool2D() == kTfLiteOk &&
            resolver.AddConv2D() == kTfLiteOk &&
            resolver.AddDepthwiseConv2D() == kTfLiteOk &&
@@ -98,8 +96,8 @@ extern "C" bool heymax_wakeword_init(void)
     }
 
     ESP_LOGI(TAG,
-             "Hey Max model loaded: input=[1,49,10,1], INT8 scale=%.8f zp=%d; "
-             "output scale=%.8f zp=%d; arena=%u bytes",
+             "Hey Max model loaded: input=[1,49,10,1], INT8 scale=%.8f zp=%" PRId32 "; "
+             "output scale=%.8f zp=%" PRId32 "; arena=%u bytes",
              input_tensor->params.scale, input_tensor->params.zero_point,
              output_tensor->params.scale, output_tensor->params.zero_point,
              static_cast<unsigned>(kTensorArenaBytes));
@@ -124,7 +122,6 @@ extern "C" bool heymax_wakeword_score(const int8_t *features,
         return false;
     }
 
-    /* Class 1 is the positive 'hey max' class, as recorded in metadata.json. */
     const int32_t quantized = output_tensor->data.int8[1];
     *positive_score =
         (static_cast<float>(quantized) - output_tensor->params.zero_point) *
