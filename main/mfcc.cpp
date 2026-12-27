@@ -19,6 +19,9 @@ constexpr float kLogEpsilon = 1.0e-6f;
 constexpr float kMelLow = 20.0f;
 constexpr float kMelHigh = 8000.0f;
 static const char *TAG = "HEY_MAX_MFCC";
+static float g_mel_weights[kFftBins][kMels];
+static float g_mfcc[kFrames][kCoeffs];
+static Complex g_spectrum[kFrameLength];
 
 struct Complex { float r; float i; };
 
@@ -87,25 +90,22 @@ extern "C" bool heymax_mfcc_quantize(const int16_t *pcm, size_t sample_count,
     const float peak_f=static_cast<float>(peak)/32768.0f;
     const float gain=kNormTarget/fmaxf(peak_f,kNormFloor);
 
-    float mel_weights[kFftBins][kMels];
-    make_mel_weights(mel_weights);
-    float mfcc[kFrames][kCoeffs];
-    Complex spectrum[kFrameLength];
+    make_mel_weights(g_mel_weights);
 
     for(size_t frame=0;frame<kFrames;++frame) {
         const size_t start=frame*kFrameStep;
         for(size_t n=0;n<kFrameLength;++n) {
             const float hann=0.5f-0.5f*cosf(2.0f*kPi*static_cast<float>(n)/kFrameLength);
             const float sample=(static_cast<float>(pcm[start+n])/32768.0f)*gain;
-            spectrum[n]={sample*hann,0.0f};
+            g_spectrum[n]={sample*hann,0.0f};
         }
-        fft1024(spectrum);
+        fft1024(g_spectrum);
         float log_mel[kMels];
         for(size_t m=0;m<kMels;++m) {
             float energy=0.0f;
             for(size_t b=0;b<kFftBins;++b) {
-                const float power=spectrum[b].r*spectrum[b].r+spectrum[b].i*spectrum[b].i;
-                energy+=power*mel_weights[b][m];
+                const float power=g_spectrum[b].r*spectrum[b].r+g_spectrum[b].i*spectrum[b].i;
+                energy+=power*g_mel_weights[b][m];
             }
             log_mel[m]=logf(energy+kLogEpsilon);
         }
@@ -113,18 +113,18 @@ extern "C" bool heymax_mfcc_quantize(const int16_t *pcm, size_t sample_count,
             float sum=0.0f;
             for(size_t m=0;m<kMels;++m)
                 sum+=log_mel[m]*cosf(kPi*static_cast<float>(c)*(2.0f*m+1.0f)/(2.0f*kMels));
-            mfcc[frame][c]=2.0f*sum;
+            g_mfcc[frame][c]=2.0f*sum;
         }
     }
 
     float mean=0.0f;
     for(size_t f=0;f<kFrames;++f)
-        for(size_t c=0;c<kCoeffs;++c) mean+=mfcc[f][c];
+        for(size_t c=0;c<kCoeffs;++c) mean+=g_mfcc[f][c];
     mean/=static_cast<float>(kFrames*kCoeffs);
     float variance=0.0f;
     for(size_t f=0;f<kFrames;++f)
         for(size_t c=0;c<kCoeffs;++c) {
-            const float d=mfcc[f][c]-mean;
+            const float d=g_mfcc[f][c]-mean;
             variance+=d*d;
         }
     variance/=static_cast<float>(kFrames*kCoeffs);
