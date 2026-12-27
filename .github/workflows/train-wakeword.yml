@@ -48,16 +48,6 @@ jobs:
           sed -i 's/datasets>=2.14/datasets>=2.14,<4/' datasets/requirements.txt
           python - <<'PY'
           from pathlib import Path
-          p = Path("datasets/prepare.py")
-          source = p.read_text()
-          old = 'split="train", streaming=True)'
-          new = 'split="train", streaming=True, trust_remote_code=True, revision="039ff9b049ab4240f2a389a9d1fc6d0a14ba2cb0")'
-          if source.count(old) != 1:
-              raise SystemExit(f"Expected exactly one FMA loader call to patch; found {source.count(old)}")
-          p.write_text(source.replace(old, new))
-          PY
-          python - <<'PY'
-          from pathlib import Path
           cfg = Path("config.py")
           c = cfg.read_text()
           for old, new in (("RATIO_FMA                = 0.1", "RATIO_FMA                = 0.0"),
