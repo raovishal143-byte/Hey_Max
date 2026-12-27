@@ -12,7 +12,7 @@ static const char *TAG = "HEY_MAX_KWS";
 constexpr size_t kFeatureCount = 49U * 10U;
 constexpr size_t kTensorArenaBytes = 128U * 1024U;
 
-extern const uint8_t model_start[] asm("_binary_wakeword_model_int8_tflite_start");
+extern const uint8_t model_start[] asm("_binary_model_int8_tflite_start");
 
 static uint8_t *tensor_arena = nullptr;
 static tflite::MicroInterpreter *interpreter = nullptr;
