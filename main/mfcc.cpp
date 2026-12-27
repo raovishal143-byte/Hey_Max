@@ -1,8 +1,6 @@
 #include "mfcc.h"
 
 #include <math.h>
-#include <string.h>
-#include "esp_log.h"
 
 namespace {
 constexpr size_t kSamples = 44100;
@@ -18,12 +16,10 @@ constexpr float kNormFloor = 1.0e-3f;
 constexpr float kLogEpsilon = 1.0e-6f;
 constexpr float kMelLow = 20.0f;
 constexpr float kMelHigh = 8000.0f;
-static const char *TAG = "HEY_MAX_MFCC";
+struct Complex { float r; float i; };
 static float g_mel_weights[kFftBins][kMels];
 static float g_mfcc[kFrames][kCoeffs];
 static Complex g_spectrum[kFrameLength];
-
-struct Complex { float r; float i; };
 
 static void fft1024(Complex *x)
 {
@@ -104,7 +100,7 @@ extern "C" bool heymax_mfcc_quantize(const int16_t *pcm, size_t sample_count,
         for(size_t m=0;m<kMels;++m) {
             float energy=0.0f;
             for(size_t b=0;b<kFftBins;++b) {
-                const float power=g_spectrum[b].r*spectrum[b].r+g_spectrum[b].i*spectrum[b].i;
+                const float power=g_spectrum[b].r*g_spectrum[b].r+g_spectrum[b].i*g_spectrum[b].i;
                 energy+=power*g_mel_weights[b][m];
             }
             log_mel[m]=logf(energy+kLogEpsilon);
@@ -133,7 +129,7 @@ extern "C" bool heymax_mfcc_quantize(const int16_t *pcm, size_t sample_count,
     size_t out=0;
     for(size_t f=0;f<kFrames;++f) {
         for(size_t c=0;c<kCoeffs;++c) {
-            float v=(mfcc[f][c]-mean)/stddev;
+            float v=(g_mfcc[f][c]-mean)/stddev;
             v=fmaxf(-3.0f,fminf(3.0f,v));
             float q=roundf(v/input_scale+static_cast<float>(input_zero_point));
             q=fmaxf(-128.0f,fminf(127.0f,q));
