@@ -1,0 +1,54 @@
+name: Publish Hey Max wake-word model
+
+on:
+  push:
+    branches: ["hey-max-model-publish"]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-model:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download trained model artifact from training run
+        uses: actions/download-artifact@v4
+        with:
+          name: Hey-Max-Wakeword-Model-Only
+          path: downloaded-model
+          repository: raovishal143-byte/Hey_Max
+          run-id: 52065187611
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify and stage model
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL="$(find downloaded-model -type f -name model_int8.tflite -print -quit)"
+          META="$(find downloaded-model -type f -name metadata.json -print -quit)"
+          test -n "$MODEL" && test -s "$MODEL"
+          test -n "$META" && test -s "$META"
+          ACTUAL="$(sha256sum "$MODEL" | awk '{print $1}')"
+          EXPECTED="59b2a42cb318cd2638de614f42395734711a763269db6367f97c240d73b857b4"
+          test "$ACTUAL" = "$EXPECTED"
+          mkdir -p release-assets
+          cp "$MODEL" release-assets/model_int8.tflite
+          cp "$META" release-assets/metadata.json
+          echo "Verified model SHA-256: $ACTUAL"
+          ls -lh release-assets/
+
+      - name: Publish public versioned model release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="hey-max-wakeword-v1"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/model_int8.tflite release-assets/metadata.json --clobber
+          else
+            gh release create "$TAG" release-assets/model_int8.tflite release-assets/metadata.json \
+              --title "Hey Max wake-word model v1" \
+              --notes "Verified INT8 Hey Max wake-word model and training metadata. Model SHA-256: 59b2a42cb318cd2638de614f42395734711a763269db6367f97c240d73b857b4. Training samples were synthetic TTS; no user voice recordings were supplied." \
+              --target "$GITHUB_SHA"
+          fi
