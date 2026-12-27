@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" \
+          ffmpeg -y -i "sounds/camaro-ss-loud_to use.mp3" \\
             -vn -ac 1 -ar 48000 -c:a pcm_s16le -f s16le main/startup.pcm
           test -s main/startup.pcm
           ffmpeg -y -i "sounds/intro.mp3" -vn -ac 1 -ar 48000 -c:a pcm_s16le -f s16le main/intro.pcm
@@ -38,11 +38,11 @@ jobs:
 
       - name: Merge bootloader, partition table, and application
         run: |
-          .venv/bin/python -m esptool --chip esp32s3 merge_bin \
-            --flash_mode dio --flash_freq 40m --flash_size 4MB \
-            -o Hey_Max_Complete.bin \
-            0x0000 build/bootloader/bootloader.bin \
-            0x8000 build/partition_table/partition-table.bin \
+          .venv/bin/python -m esptool --chip esp32s3 merge_bin \\
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \\
+            -o Hey_Max_Complete.bin \\
+            0x0000 build/bootloader/bootloader.bin \\
+            0x8000 build/partition_table/partition-table.bin \\
             0x10000 build/hey_max.bin
           test -s Hey_Max_Complete.bin
           ls -lh Hey_Max_Complete.bin
@@ -56,3 +56,4 @@ jobs:
           retention-days: 30
 
 # Wake-word integration build: validate ESP-TFLite-Micro dependency resolution.
+# Compile check: ESP-TFLite-Micro is now linked as a main-component requirement.
