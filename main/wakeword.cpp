@@ -1,6 +1,5 @@
 #include "wakeword.h"
 
-#include <new>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
