@@ -6,6 +6,17 @@ This branch is a clean restart from the known Hey Max Build #54 baseline. The ex
 
 The firmware architecture will follow the proven XiaoZhi/JARVIS approach for device lifecycle, audio streaming, Wi-Fi provisioning, and assistant state handling. Hey Max-specific hardware, Gemini integration, wake phrase, and indicators remain project requirements.
 
+## Foundation port in progress
+
+- XiaoZhi fork branch: `raovishal143-byte/xiaozhi-esp32:hey-max-foundation`.
+- Builder branch: `raovishal143-byte/S3_xiaozhi-builder:hey-max-foundation`.
+- A dedicated `hey-max-esp32-s3-mini` board definition has been added. It uses the Hey Max microphone/speaker pins and deliberately does not reuse the JARVIS board's KITT scanner, which occupied GPIOs that conflict with the Hey Max microphone.
+- The first builder attempt exposed a workflow-only verification error (the push event has no workflow_dispatch inputs); that reference was corrected. The next foundation build is running separately.
+
+## Backend boundary
+
+The XiaoZhi/JARVIS framework supplies the device/audio/state foundation, but its normal WebSocket/MQTT server path is not the same as direct Gemini API access. Hey Max must retain a direct Gemini client using the user's own API key. Do not silently substitute the xiaozhi.me server or introduce a paid server dependency.
+
 ## Fixed hardware requirements
 
 - Target: ESP32-S3 Mini (confirm actual flash/PSRAM capacity from the board before enabling memory-heavy features).
