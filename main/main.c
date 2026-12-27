@@ -982,9 +982,10 @@ void app_main(void)
     }
 
     if (init_microphone()) {
-        if (xTaskCreate(microphone_test_task, "mic_test", 3072, NULL, 2, NULL) != pdPASS) {
-            ESP_LOGE(TAG, "Could not start INMP441 diagnostic task");
-        }
+        /* Safety: do not upload ambient speech while the local Hey Max wake-word
+           detector is not yet integrated. The microphone remains initialized for
+           the upcoming on-device inference pipeline; Gemini capture stays disabled. */
+        ESP_LOGI(TAG, "INMP441 ready; automatic speech upload disabled until local Hey Max wake detection is active");
     } else {
         ESP_LOGW(TAG, "INMP441 unavailable; continuing with startup/Wi-Fi features");
     }
