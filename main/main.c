@@ -16,6 +16,7 @@
 #include "esp_crt_bundle.h"
 #include "mbedtls/base64.h"
 #include "cJSON.h"
+#include "wakeword.h"
 #include "nvs_flash.h"
 #include "esp_system.h"
 #include <string.h>
@@ -988,6 +989,12 @@ void app_main(void)
         ESP_LOGI(TAG, "INMP441 ready; automatic speech upload disabled until local Hey Max wake detection is active");
     } else {
         ESP_LOGW(TAG, "INMP441 unavailable; continuing with startup/Wi-Fi features");
+    }
+
+    if (heymax_wakeword_init()) {
+        ESP_LOGI(TAG, "Trained Hey Max model and TFLite Micro runtime initialized; MFCC frontend integration is next");
+    } else {
+        ESP_LOGW(TAG, "Local wake-word model initialization failed; automatic speech upload remains disabled");
     }
 
     init_wifi_and_saved_credentials();
